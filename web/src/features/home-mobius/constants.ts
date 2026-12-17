@@ -20,3 +20,5 @@ For commercial licensing, please contact support@quantumnous.com
 /** RelayDesk desktop app releases page. */
 export const RELAYDESK_RELEASES_URL =
   'https://github.com/zhang520zy-prog/RelayDesk/releases'
+export const RELAYDESK_GITEE_URL =
+  'https://gitee.com/zhang520zy/relay-desk-warehouse/releases'

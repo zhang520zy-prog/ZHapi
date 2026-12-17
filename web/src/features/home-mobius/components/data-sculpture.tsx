@@ -1,11 +1,3 @@
-import Claude from '@lobehub/icons/es/Claude/components/Color'
-import DeepSeek from '@lobehub/icons/es/DeepSeek/components/Color'
-import Doubao from '@lobehub/icons/es/Doubao/components/Color'
-import Gemini from '@lobehub/icons/es/Gemini/components/Color'
-import Grok from '@lobehub/icons/es/Grok/components/Mono'
-import Kimi from '@lobehub/icons/es/Kimi/components/Color'
-import OpenAI from '@lobehub/icons/es/OpenAI/components/Mono'
-import Qwen from '@lobehub/icons/es/Qwen/components/Color'
 /*
 Copyright (C) 2023-2026 QuantumNous
 
@@ -33,17 +25,6 @@ import { useHomeMotion } from '@/features/home/hooks/use-home-motion'
 
 import { createScrollEngine, type ScrollEngine } from '../lib/scroll-engine'
 
-const MODEL_ICONS = [
-  ['deepseek', DeepSeek],
-  ['doubao', Doubao],
-  ['kimi', Kimi],
-  ['qwen', Qwen],
-  ['openai', OpenAI],
-  ['claude', Claude],
-  ['grok', Grok],
-  ['gemini', Gemini],
-] as const
-
 /** Turns the rendered brand SVGs into images the canvas can draw. */
 function loadIcons(root: HTMLElement) {
   return Promise.all(
@@ -63,6 +44,7 @@ function loadIcons(root: HTMLElement) {
 
 /** The fixed full-screen canvas behind the page; the scroll stage drives what it draws. */
 export function DataSculpture(props: {
+  onSupportChange: (supported: boolean) => void
   paused: boolean
   onPauseChange: () => void
   readStage: () => number
@@ -71,7 +53,10 @@ export function DataSculpture(props: {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const iconsRef = useRef<HTMLDivElement>(null)
   const engineRef = useRef<ScrollEngine | null>(null)
-  const [supported, setSupported] = useState(true)
+  const [supported, setSupported] = useState(false)
+  const [icons, setIcons] =
+    useState<typeof import('./model-icons').MODEL_ICONS>()
+  const onSupportChange = props.onSupportChange
   const active = useHomeMotion(canvasRef, props.paused)
   const activeRef = useRef(active)
   activeRef.current = active
@@ -85,19 +70,33 @@ export function DataSculpture(props: {
     )
     engineRef.current = engine
     setSupported(!!engine)
+    onSupportChange(!!engine)
     engine?.setActive(activeRef.current)
-    let cancelled = false
-    if (engine && iconsRef.current) {
-      void loadIcons(iconsRef.current).then((icons) => {
-        if (!cancelled) engine.setIcons(icons)
-      })
-    }
+    // Badges enter on the third shot. Keep their SVG bundle off the first paint.
+    const frame = requestAnimationFrame(() => {
+      if (!engine) return
+      void import('./model-icons')
+        .then(({ MODEL_ICONS }) => {
+          if (engineRef.current === engine) setIcons(MODEL_ICONS)
+        })
+        .catch(() => {
+          /* The sculpture also works without badges. */
+        })
+    })
     return () => {
-      cancelled = true
+      cancelAnimationFrame(frame)
       engine?.destroy()
       engineRef.current = null
     }
-  }, [])
+  }, [onSupportChange])
+
+  useEffect(() => {
+    if (!icons || !iconsRef.current) return
+    const engine = engineRef.current
+    void loadIcons(iconsRef.current).then((images) => {
+      if (engineRef.current === engine) engine?.setIcons(images)
+    })
+  }, [icons])
 
   useEffect(() => {
     engineRef.current?.setActive(active)
@@ -109,29 +108,32 @@ export function DataSculpture(props: {
         <canvas ref={canvasRef} data-animating={active} />
         {!supported && <div className='mobius-fallback'>∞</div>}
         <div ref={iconsRef} className='mobius-icon-source'>
-          {MODEL_ICONS.map(([name, Icon]) => (
+          {icons?.map(([name, Icon]) => (
             <Icon key={name} size={64} />
           ))}
         </div>
       </div>
-      <div className='mobius-motion-controls'>
-        <Button
-          variant='ghost'
-          className='mobius-icon-button'
-          disabled={!supported}
-          aria-pressed={props.paused}
-          aria-label={
-            props.paused ? t('Play visual effects') : t('Pause visual effects')
-          }
-          onClick={props.onPauseChange}
-        >
-          {props.paused ? (
-            <Play aria-hidden='true' />
-          ) : (
-            <Pause aria-hidden='true' />
-          )}
-        </Button>
-      </div>
+      {supported && (
+        <div className='mobius-motion-controls'>
+          <Button
+            variant='ghost'
+            className='mobius-icon-button'
+            aria-pressed={props.paused}
+            aria-label={
+              props.paused
+                ? t('Play visual effects')
+                : t('Pause visual effects')
+            }
+            onClick={props.onPauseChange}
+          >
+            {props.paused ? (
+              <Play aria-hidden='true' />
+            ) : (
+              <Pause aria-hidden='true' />
+            )}
+          </Button>
+        </div>
+      )}
     </>
   )
 }

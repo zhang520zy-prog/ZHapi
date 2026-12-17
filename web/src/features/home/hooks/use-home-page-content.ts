@@ -16,8 +16,8 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { queryOptions, useQuery } from '@tanstack/react-query'
 import i18next from 'i18next'
-import { useEffect, useState } from 'react'
 
 import { isHttpUrl } from '@/lib/content-format'
 import { handleServerError } from '@/lib/handle-server-error'
@@ -27,56 +27,36 @@ import type { HomePageContentResult } from '../types'
 
 const STORAGE_KEY = 'home_page_content'
 
-/**
- * Hook to load and manage custom home page content
- * Supports both Markdown/HTML content and iframe URLs
- */
-export function useHomePageContent(): HomePageContentResult {
-  const [content, setContent] = useState<string>('')
-  const [isLoaded, setIsLoaded] = useState(false)
-
-  useEffect(() => {
-    let mounted = true
-
-    const loadContent = async () => {
-      // Load from localStorage first for immediate display
-      const cached = localStorage.getItem(STORAGE_KEY)
-      if (cached && mounted) {
-        setContent(cached)
-      }
-
+// Share the startup request with the route, then revalidate using the ETag.
+export const homePageQuery = queryOptions({
+  queryKey: ['home-page-content'],
+  staleTime: 10_000,
+  gcTime: 30_000,
+  queryFn: async () => {
+    let content = ''
+    try {
+      const response = await getHomePageContent()
+      if (response.success && response.data) content = response.data
+    } catch (error) {
+      handleServerError(error, i18next.t('Failed to load home page content'))
       try {
-        const response = await getHomePageContent()
-        const { success, data } = response
-
-        if (!mounted) return
-
-        if (success && data) {
-          setContent(data)
-          localStorage.setItem(STORAGE_KEY, data)
-        } else {
-          // Clear content if API returns empty
-          setContent('')
-          localStorage.removeItem(STORAGE_KEY)
-        }
-      } catch (error) {
-        if (!mounted) return
-        handleServerError(error, i18next.t('Failed to load home page content'))
-      } finally {
-        if (mounted) {
-          setIsLoaded(true)
-        }
+        return localStorage.getItem(STORAGE_KEY) ?? ''
+      } catch {
+        return ''
       }
     }
-
-    loadContent()
-
-    return () => {
-      mounted = false
+    try {
+      if (content) localStorage.setItem(STORAGE_KEY, content)
+      else localStorage.removeItem(STORAGE_KEY)
+    } catch {
+      // Storage may be unavailable in private browsing.
     }
-  }, [])
+    return content
+  },
+})
 
-  const isUrl = isHttpUrl(content)
-
-  return { content, isLoaded, isUrl }
+export function useHomePageContent(): HomePageContentResult {
+  const query = useQuery(homePageQuery)
+  const content = query.data ?? ''
+  return { content, isLoaded: !query.isPending, isUrl: isHttpUrl(content) }
 }

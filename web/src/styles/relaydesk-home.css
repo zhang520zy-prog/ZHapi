@@ -46,21 +46,11 @@
     sans-serif;
 }
 
-.glyph-motion-control {
-  margin-top: 18px;
-  color: var(--muted);
-  font: 11px var(--mono);
-  min-height: 44px;
-}
-.glyph-motion-control:hover {
-  color: var(--ink);
-  background: var(--tint);
-}
 @media (max-width: 600px) {
-.glyph-stream-canvas {
+  .glyph-stream-canvas {
     height: 300px;
   }
-.glyph-stream {
+  .glyph-stream {
     margin-top: 20px;
   }
 }

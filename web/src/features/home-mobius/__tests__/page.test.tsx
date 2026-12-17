@@ -27,13 +27,20 @@ import {
   createRouter,
   RouterProvider,
 } from '@tanstack/react-router'
-import { cleanup, render, screen, within } from '@testing-library/react'
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  within,
+} from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import { useAuthStore } from '@/stores/auth-store'
 
 import { MobiusHome } from '..'
+import * as sculpture from '../lib/scroll-engine'
 
 let client: QueryClient
 beforeEach(() => {
@@ -45,6 +52,8 @@ afterEach(() => {
   cleanup()
   client.clear()
   vi.restoreAllMocks()
+  vi.unstubAllGlobals()
+  window.history.replaceState(null, '', '/')
   useAuthStore.setState(useAuthStore.getInitialState(), true)
 })
 
@@ -64,6 +73,8 @@ const renderPage = async () => {
 it('without canvas every section is in the document flow and reachable, in reading order', async () => {
   await renderPage()
   const main = screen.getByRole('main')
+  expect(main.closest('.mobius-page')).toHaveAttribute('data-pinned', 'false')
+  expect(document.documentElement).not.toHaveAttribute('data-autoplay', 'on')
   const regions = within(main).getAllByRole('region')
   expect(
     regions.map((region) => region.getAttribute('aria-labelledby'))
@@ -74,10 +85,44 @@ it('without canvas every section is in the document flow and reachable, in readi
     'tools-title',
     'closing-title',
   ])
+  expect(
+    within(regions[0]).getByRole('heading', { level: 1 })
+  ).toHaveTextContent('Intelligence,in continuous flow.')
+  expect(
+    within(regions[1]).getByRole('link', { name: 'Models & Pricing' })
+  ).toHaveAttribute('href', '/pricing')
   for (const region of regions) {
     expect(region).not.toHaveAttribute('aria-hidden')
     expect(region).not.toHaveAttribute('inert')
   }
+})
+
+function enableMotion() {
+  vi.spyOn(window, 'matchMedia').mockReturnValue(window.matchMedia('all'))
+  vi.spyOn(window, 'scrollTo').mockImplementation(() => undefined)
+  vi.spyOn(sculpture, 'createScrollEngine').mockReturnValue({
+    setActive: vi.fn(),
+    render: vi.fn(),
+    setIcons: vi.fn(),
+    destroy: vi.fn(),
+  })
+}
+
+it('hands the camera to the visitor on wheel input', async () => {
+  enableMotion()
+  await renderPage()
+  expect(document.documentElement).toHaveAttribute('data-autoplay', 'on')
+  fireEvent.wheel(window, { deltaY: 120 })
+  expect(document.documentElement).toHaveAttribute('data-autoplay', 'off')
+})
+
+it('opens a direct download link at the product section without starting autoplay', async () => {
+  enableMotion()
+  window.history.replaceState(null, '', '/#relaydesk')
+  const scroll = vi.spyOn(HTMLElement.prototype, 'scrollIntoView')
+  await renderPage()
+  expect(scroll.mock.contexts).toContain(document.querySelector('#relaydesk'))
+  expect(document.documentElement).not.toHaveAttribute('data-autoplay', 'on')
 })
 
 it('the homepage shows its own brand and keeps the required upstream attribution in the footer', async () => {
@@ -94,18 +139,14 @@ it('the homepage shows its own brand and keeps the required upstream attribution
 
 it('in-page navigation targets real sections instead of switching chapters', async () => {
   await renderPage()
-  const header = within(
-    screen.getByRole('navigation', { name: 'Main navigation' })
-  )
-  const relaydesk = header.getByRole('link', { name: 'RelayDesk' })
+  const header = within(screen.getByRole('banner'))
+  const relaydesk = header.getByRole('link', { name: 'Download RelayDesk' })
   expect(relaydesk).toHaveAttribute('href', '#relaydesk')
   expect(document.querySelector('#relaydesk')).toContainElement(
-    screen.getByRole('heading', { name: 'The flow continues.RelayDesk.' })
+    screen.getByRole('heading', { name: /RelayDesk/ })
   )
-  expect(screen.getByRole('link', { name: 'Scroll down' })).toHaveAttribute(
-    'href',
-    '#models'
-  )
+  expect(document.querySelector('#models')).toHaveTextContent('OpenAI')
+  expect(document.querySelector('#tools')).toHaveTextContent('Claude Code')
 })
 
 it('site links use in-app routes instead of absolute preview URLs', async () => {
@@ -145,41 +186,69 @@ it('a signed-in user sees the console targets instead of auth pages', async () =
     },
   })
   await renderPage()
-  const header = within(
-    screen.getByRole('navigation', { name: 'Main navigation' }).closest(
-      'header'
-    ) as HTMLElement
-  )
+  const header = within(screen.getByRole('banner'))
   const consoleLinks = header.getAllByRole('link', { name: 'Console' })
-  expect(consoleLinks.length).toBeGreaterThanOrEqual(2)
-  for (const link of consoleLinks) {
-    expect(link).toHaveAttribute('href', '/dashboard')
-  }
-  expect(screen.queryByRole('link', { name: 'Sign In' })).not.toBeInTheDocument()
+  expect(consoleLinks).toHaveLength(1)
+  expect(consoleLinks[0]).toHaveAttribute('href', '/dashboard')
+  // The main navigation collapses on mobile. Account actions must remain reachable.
+  expect(
+    header.getByRole('navigation', { name: 'Main navigation' })
+  ).not.toContainElement(consoleLinks[0])
+  expect(
+    screen.queryByRole('link', { name: 'Sign In' })
+  ).not.toBeInTheDocument()
   for (const link of screen.getAllByRole('link', { name: 'Get Started' })) {
     expect(link).toHaveAttribute('href', '/dashboard')
   }
 })
 
-it('keyboard users can tab from the hero call to action into later sections without any timer', async () => {
+it('offers both official release pages in keyboard order without waiting for animation', async () => {
   await renderPage()
   const user = userEvent.setup()
-  const download = screen.getByRole('link', { name: 'Download RelayDesk' })
-  for (let step = 0; step < 20 && document.activeElement !== download; step++) {
-    await user.tab()
+  const desktop = within(screen.getByRole('region', { name: /RelayDesk/ }))
+  expect(desktop.getByText(/Claude Code, Codex, or Gemini CLI/)).toBeVisible()
+  for (const [name, url] of [
+    [
+      'Download from GitHub',
+      'https://github.com/zhang520zy-prog/RelayDesk/releases',
+    ],
+    [
+      'Download from Gitee',
+      'https://gitee.com/zhang520zy/relay-desk-warehouse/releases',
+    ],
+  ]) {
+    const download = desktop.getByRole('link', { name })
+    for (
+      let step = 0;
+      step < 20 && document.activeElement !== download;
+      step++
+    ) {
+      await user.tab()
+    }
+    expect(download).toHaveFocus()
+    expect(download).toHaveAttribute('href', url)
+    expect(download).toHaveAttribute('rel', 'noopener noreferrer')
   }
-  expect(download).toHaveFocus()
-  expect(download).toHaveAttribute(
-    'href',
-    'https://github.com/zhang520zy-prog/RelayDesk/releases'
-  )
 })
 
-it('the pause control is disabled when the sculpture cannot draw', async () => {
+it('does not offer a pause control when the sculpture cannot draw', async () => {
   await renderPage()
   expect(
-    screen.getByRole('button', { name: 'Pause visual effects' })
-  ).toBeDisabled()
+    screen.queryByRole('button', { name: 'Pause visual effects' })
+  ).not.toBeInTheDocument()
+})
+
+it('lets a visitor go directly to desktop downloads from the opening shot', async () => {
+  await renderPage()
+  const hero = within(screen.getAllByRole('region')[0])
+  expect(
+    hero.getByRole('link', { name: 'Download RelayDesk' })
+  ).toHaveAttribute('href', '#relaydesk')
+  expect(hero.getByRole('link', { name: 'Scroll down' })).toHaveAttribute(
+    'href',
+    '#models'
+  )
+  expect(document.querySelectorAll('canvas')).toHaveLength(1)
 })
 
 // The audit found white buttons rendering with invisible text: the page-scoped

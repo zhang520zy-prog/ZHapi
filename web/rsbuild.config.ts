@@ -36,15 +36,8 @@ export default defineConfig(({ envMode }) => {
           priority: 0,
           enforce: true,
         },
-        'vendor-ui-primitives': {
-          test: /node_modules[\\/](@base-ui|@radix-ui)[\\/]/,
-          name: 'vendor-ui-primitives',
-          chunks: 'all',
-          priority: 0,
-          enforce: true,
-        },
         'vendor-tanstack': {
-          test: /node_modules[\\/]@tanstack[\\/]/,
+          test: /node_modules[\\/]@tanstack[\\/](react-query|query-core|react-router|router-core|history)[\\/]/,
           name: 'vendor-tanstack',
           chunks: 'all',
           priority: 0,

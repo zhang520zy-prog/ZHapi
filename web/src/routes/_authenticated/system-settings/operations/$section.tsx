@@ -19,15 +19,11 @@ For commercial licensing, please contact support@quantumnous.com
 import { createFileRoute, redirect } from '@tanstack/react-router'
 
 import { OperationsSettings } from '@/features/system-settings/operations'
-import {
-  OPERATIONS_DEFAULT_SECTION,
-  OPERATIONS_SECTION_IDS,
-} from '@/features/system-settings/operations/section-registry.tsx'
 
 export const Route = createFileRoute(
   '/_authenticated/system-settings/operations/$section'
 )({
-  beforeLoad: ({ params }) => {
+  beforeLoad: async ({ params }) => {
     if (params.section === 'monitoring') {
       throw redirect({
         to: '/system-settings/request-policies/$section',
@@ -36,7 +32,9 @@ export const Route = createFileRoute(
       })
     }
 
-    const validSections = OPERATIONS_SECTION_IDS as unknown as string[]
+    const { OPERATIONS_DEFAULT_SECTION, OPERATIONS_SECTION_IDS } =
+      await import('@/features/system-settings/operations/section-registry.tsx')
+    const validSections = OPERATIONS_SECTION_IDS as readonly string[]
     if (!validSections.includes(params.section)) {
       throw redirect({
         to: '/system-settings/operations/$section',

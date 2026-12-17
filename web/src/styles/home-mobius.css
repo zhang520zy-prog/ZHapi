@@ -39,7 +39,6 @@
 }
 html[data-mobius-page] {
   scroll-behavior: smooth;
-  scroll-padding-top: 100px;
 }
 :where(.mobius-page) button,
 :where(.mobius-page) a {
@@ -93,13 +92,13 @@ html[data-mobius-page] {
   left: 0;
   top: 0;
   width: 100%;
-  height: 92px;
+  height: 84px;
   display: flex;
   align-items: center;
   justify-content: space-between;
   padding: 0 5%;
   gap: 32px;
-  background: #090c0bf2;
+  background: linear-gradient(#080c0ae6, #080c0a00);
 }
 .mobius-brand {
   display: flex;
@@ -151,27 +150,11 @@ html[data-mobius-page] {
   gap: 24px;
   font-size: 12px;
 }
-.mobius-language {
-  display: flex;
-  gap: 7px;
-  align-items: center;
-  background: none;
-  border: 0;
-  color: #b6bdb5;
-  cursor: pointer;
-  padding: 8px;
-}
-.mobius-language svg {
-  width: 15px;
-}
-.mobius-login {
-  color: #c0c5bc;
-}
 .mobius-button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 30px;
+  gap: 18px;
   min-height: 46px;
   padding: 0 22px;
   border: 1px solid var(--mobius-ink);
@@ -192,95 +175,27 @@ html[data-mobius-page] {
   transform: translateY(-2px);
 }
 .mobius-header-cta {
-  min-height: 36px;
+  min-height: 38px;
+  background: var(--mobius-accent);
+  border-color: var(--mobius-accent);
   padding: 0 15px;
-  gap: 25px;
+  gap: 9px;
   font-size: 12px;
 }
 .mobius-header-cta svg {
   width: 14px;
 }
+.mobius-download-short {
+  display: none;
+}
 .mobius-platforms {
   display: block;
   font:
-    9px MobiusMono,
+    11px MobiusMono,
     monospace;
   margin-top: 18px;
-  color: #8c9984;
+  color: #a8b99f;
   letter-spacing: 1px;
-}
-.mobius-terminal-wrap {
-  border: 1px solid #a7ba962b;
-  border-radius: 6px;
-  background: linear-gradient(135deg, #182017, #0c100d);
-  box-shadow: 0 25px 110px #0005;
-  transform: perspective(1600px) rotateY(-6deg) rotateX(2deg);
-}
-.mobius-terminal-heading {
-  height: 64px;
-  display: flex;
-  align-items: center;
-  padding: 0 25px;
-  gap: 12px;
-  font-size: 12px;
-  color: #bdcbb3;
-  border-bottom: 1px solid var(--mobius-line);
-}
-.mobius-terminal-heading > span:last-child {
-  margin-left: auto;
-  font:
-    9px MobiusMono,
-    monospace;
-  color: #728368;
-}
-.mobius-terminal-heading svg {
-  color: #b9e78b;
-}
-.mobius-terminal-wrap .relaydesk-mock-bar {
-  font:
-    10px MobiusMono,
-    monospace;
-  color: #809572;
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  padding: 26px 24px 8px;
-}
-.mobius-terminal-wrap .relaydesk-mock-bar i {
-  width: 5px;
-  height: 5px;
-  border: 1px solid #638055;
-  border-radius: 50%;
-}
-.mobius-terminal-wrap .relaydesk-mock-bar span {
-  margin-left: 8px;
-}
-.mobius-terminal-wrap .relaydesk-mock-body {
-  padding: 10px 24px 30px;
-  min-height: 275px;
-  font:
-    10px MobiusMono,
-    monospace;
-  line-height: 1.8;
-  color: #adbea2;
-}
-.mobius-terminal-wrap .relaydesk-mock-body p {
-  display: flex;
-  gap: 7px;
-  min-height: 18px;
-  margin: 8px 0;
-  transition: opacity 0.2s;
-}
-.mobius-terminal-wrap .relaydesk-mock-body p[data-visible='false'] {
-  opacity: 0;
-}
-.mobius-terminal-wrap .relaydesk-mock-body b {
-  color: #c4f58b;
-}
-.mobius-terminal-wrap .relaydesk-mock-body em {
-  margin-left: auto;
-  font-style: normal;
-  color: #8ebd69;
 }
 .mobius-tool-strip {
   display: flex;
@@ -292,16 +207,11 @@ html[data-mobius-page] {
     monospace;
   color: #8a9d7e;
 }
-/* Scheme C: a single, content-led stage with an automatic chapter clock. */
 /* Scroll-driven homepage: one fixed canvas behind a normally scrolling document. */
 .mobius-scroll {
   position: relative;
   isolation: isolate;
   background: #080c0a;
-}
-.mobius-header {
-  height: 84px;
-  background: linear-gradient(#080c0ae6, #080c0a00);
 }
 .mobius-brand {
   color: var(--mobius-ink);
@@ -335,7 +245,7 @@ html[data-mobius-page] {
   outline: none;
 }
 .mobius-section {
-  --reveal: 1;
+  --reveal: 0;
   --offset: 0;
   position: relative;
   min-height: 100svh;
@@ -369,6 +279,8 @@ html[data-mobius-page] {
   opacity: var(--reveal);
   scale: calc(1 - clamp(-0.6, var(--offset), 0.6) * 0.3);
   filter: blur(calc((1 - var(--reveal)) * 8px));
+}
+.mobius-section[data-visible='true'] .mobius-shot > * {
   will-change: opacity, scale, filter;
 }
 .mobius-shot > .mobius-scroll-cue {
@@ -392,9 +304,12 @@ html[data-mobius-page] {
   opacity: 1;
 }
 .mobius-copy {
+  position: relative;
+  isolation: isolate;
   max-width: 560px;
 }
 .mobius-page .section-hero {
+  --reveal: 1;
   min-height: 112svh;
   align-items: center;
   text-align: center;
@@ -408,6 +323,8 @@ html[data-mobius-page] {
 }
 .mobius-page .section-hero .section-description {
   margin-inline: auto;
+  max-width: 28em;
+  text-wrap: balance;
 }
 .mobius-page .section-models {
   min-height: 130svh;
@@ -423,16 +340,6 @@ html[data-mobius-page] {
 .mobius-page .section-desktop .mobius-copy {
   width: min(480px, 40%);
 }
-.mobius-page .section-tools {
-  min-height: 160svh;
-  gap: 40px;
-}
-.mobius-page .section-tools-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
-  gap: 48px 72px;
-  align-items: start;
-}
 .mobius-page .section-closing {
   min-height: 140svh;
   align-items: center;
@@ -440,6 +347,19 @@ html[data-mobius-page] {
 }
 .mobius-page .section-closing .mobius-eyebrow {
   justify-content: center;
+}
+.section-closing .mobius-copy::before {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  inset: -22% -24%;
+  background: radial-gradient(
+    ellipse closest-side,
+    #070e0bf0,
+    #070e0bab 58%,
+    transparent
+  );
+  pointer-events: none;
 }
 .mobius-section h1,
 .mobius-section h2 {
@@ -538,7 +458,7 @@ html[data-mobius-page] {
 .mobius-page .section-description {
   font-size: clamp(14px, 1.15vw, 17px);
   line-height: 1.95;
-  color: #b8c0b4;
+  color: #c4cdbf;
   margin: 0 0 30px;
   max-width: 34em;
   text-shadow: 0 1px 3px #07100d;
@@ -549,9 +469,6 @@ html[data-mobius-page] {
   gap: 14px;
   align-items: center;
 }
-.mobius-button {
-  gap: 18px;
-}
 .mobius-button-ghost {
   background: #080c0a66;
   color: var(--mobius-ink);
@@ -561,8 +478,24 @@ html[data-mobius-page] {
 .mobius-button-ghost:hover {
   color: #0b100e;
 }
-.mobius-header-cta {
-  gap: 14px;
+.mobius-header-cta:hover {
+  background: #daffad;
+  box-shadow: 0 0 24px #b6ff7424;
+}
+.mobius-account {
+  font-size: 13px;
+  white-space: nowrap;
+}
+.mobius-account:hover {
+  color: var(--mobius-accent);
+}
+.mobius-downloads .mobius-button {
+  gap: 10px;
+  padding-inline: 16px;
+}
+.mobius-downloads .mobius-button:first-child {
+  background: var(--mobius-accent);
+  border-color: var(--mobius-accent);
 }
 .mobius-scroll-cue {
   position: fixed;
@@ -582,9 +515,6 @@ html[data-mobius-page] {
 }
 .mobius-scroll-cue svg {
   animation: mobius-cue 1.8s ease-in-out infinite;
-}
-.mobius-scroll-cue[data-hidden='true'] {
-  opacity: 0;
 }
 @keyframes mobius-cue {
   50% {
@@ -614,22 +544,6 @@ html[data-mobius-page] {
   font-size: 10px;
   line-height: 1.6;
   margin: 16px 0 0;
-}
-.mobius-terminal-wrap {
-  transform: none;
-  background: #0b110ded;
-  box-shadow: 0 30px 120px #0008;
-  border-radius: 14px;
-  overflow: hidden;
-  backdrop-filter: blur(8px);
-}
-.mobius-terminal-heading {
-  height: 45px;
-  padding: 0 20px;
-}
-.mobius-terminal-wrap .relaydesk-mock-body {
-  min-height: 235px;
-  font-size: 11px;
 }
 .mobius-page .section-features {
   display: grid;
@@ -725,8 +639,13 @@ html[data-mobius-page] {
   .mobius-page .section-desktop .mobius-copy {
     width: min(460px, 48%);
   }
-  .mobius-page .section-tools-grid {
-    grid-template-columns: 1fr;
+}
+@media (min-width: 701px) {
+  .mobius-page:lang(en) .section-models h2 {
+    font-size: clamp(34px, min(3.65vw, 7vh), 58px);
+  }
+  .mobius-page:lang(en) .section-desktop .mobius-copy {
+    width: min(500px, 49%);
   }
 }
 @media (max-width: 700px) {
@@ -735,8 +654,7 @@ html[data-mobius-page] {
     padding-inline: 6%;
     gap: 12px;
   }
-  .mobius-header nav,
-  .mobius-login {
+  .mobius-header nav {
     display: none;
   }
   .mobius-brand {
@@ -762,7 +680,6 @@ html[data-mobius-page] {
   .mobius-page .section-desktop .mobius-copy {
     width: 100%;
     padding: 24px 0 0;
-    background: linear-gradient(#080c0a00, #080c0ad9 30%);
   }
   .mobius-section h1,
   .mobius-section h2 {
@@ -781,20 +698,8 @@ html[data-mobius-page] {
   html[data-mobius-page] {
     scroll-behavior: auto;
   }
-  .mobius-shot,
-  .mobius-scroll .mobius-footer {
-    position: relative;
-    inset: auto;
-    opacity: 1;
-    pointer-events: auto;
-  }
-  .mobius-section {
-    min-height: 100svh;
-  }
-  .mobius-shot > * {
-    opacity: 1;
-    scale: none;
-    filter: none;
+  .mobius-motion-controls {
+    display: none;
   }
   .mobius-eyebrow::after,
   .mobius-scroll-cue svg {
@@ -813,7 +718,8 @@ html[data-mobius-page] {
    the tunnel's core and its agents left clear in the middle. */
 .mobius-page .section-tools {
   min-height: 150svh;
-  justify-content: center;
+  justify-content: space-between;
+  gap: 40px;
 }
 .mobius-page .section-tools .mobius-copy {
   max-width: 520px;
@@ -821,9 +727,9 @@ html[data-mobius-page] {
 .mobius-page .section-tools-grid {
   display: flex;
   flex-direction: column;
+  align-items: flex-start;
   gap: 22px;
-  /* Leaves the vortex core clear between heading and features, within one screen. */
-  margin-top: max(24px, calc(100svh - 620px));
+  margin-top: 0;
 }
 .mobius-tool-strip {
   display: flex;
@@ -843,6 +749,7 @@ html[data-mobius-page] {
   backdrop-filter: blur(6px);
 }
 .mobius-page .section-tools .section-features {
+  width: 100%;
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 0 40px;
@@ -864,15 +771,6 @@ html[data-mobius-page] {
 .mobius-page .section-tools .section-feature p {
   font-size: 13px;
   text-shadow: 0 1px 4px #07100d;
-}
-@media (max-width: 700px) {
-  .mobius-page .section-tools-grid {
-    margin-top: 24px;
-  }
-  .mobius-page .section-tools .section-features {
-    grid-template-columns: 1fr;
-    gap: 18px;
-  }
 }
 /* The scroll hint breaks into drifting particles as the hero gives way. */
 .mobius-scroll-cue-text {
@@ -905,18 +803,210 @@ html[data-mobius-page] {
     transition: none;
   }
 }
-/* Too short to hold a shot on one screen: fall back to an ordinary page. */
-@media (max-height: 540px) {
-  .mobius-shot,
-  .mobius-scroll .mobius-footer {
-    position: relative;
-    inset: auto;
-    opacity: 1;
-    pointer-events: auto;
+/* Keep the moving centre of the tunnel clear of the reading area. */
+.section-tools .section-tools-grid {
+  position: relative;
+  isolation: isolate;
+}
+.section-tools-grid::before,
+.section-models .mobius-copy::before,
+.section-desktop .mobius-copy::before {
+  content: '';
+  pointer-events: none;
+  position: absolute;
+  z-index: -1;
+  inset: -20% -16%;
+  background: radial-gradient(ellipse closest-side, #07100be0 34%, #07100b00);
+}
+.section-tools-grid::before {
+  inset: -8% -12% -50%;
+  background: linear-gradient(transparent, #070e0bc9 42%, #070e0ba6);
+}
+.mobius-page[data-paused='true'] .mobius-eyebrow::after,
+.mobius-page[data-paused='true'] .mobius-scroll-cue svg {
+  animation-play-state: paused;
+}
+@media (max-width: 900px) {
+  .mobius-header nav {
+    display: none;
   }
-  .mobius-shot > * {
-    opacity: 1;
-    scale: none;
-    filter: none;
+  .mobius-page .section-tools .section-features {
+    gap: 18px;
   }
+}
+@media (max-width: 700px) {
+  .mobius-header {
+    padding-inline: 4%;
+    gap: 6px;
+  }
+  .mobius-header-actions {
+    gap: 12px;
+  }
+  .mobius-header-cta {
+    padding: 0 11px;
+    min-height: 34px;
+    gap: 6px;
+  }
+  .mobius-brand img {
+    width: 32px;
+  }
+  .mobius-brand small {
+    font-size: 7px;
+    letter-spacing: 1px;
+  }
+  .mobius-button:not(.mobius-header-cta) {
+    padding-inline: 14px;
+    gap: 8px;
+    font-size: 12px;
+  }
+  .mobius-actions {
+    gap: 10px;
+  }
+  .mobius-page .section-description {
+    line-height: 1.75;
+    margin-bottom: 22px;
+  }
+  .mobius-page .section-models .mobius-copy::before,
+  .mobius-page .section-desktop .mobius-copy::before {
+    inset: -12% -10% -36%;
+    background: linear-gradient(transparent, #070e0bdd 32%, #070e0bba);
+  }
+  .mobius-page .section-providers {
+    gap: 8px 16px;
+    margin-top: 20px;
+    padding-top: 18px;
+  }
+  .mobius-page .section-providers strong {
+    font-size: 15px;
+  }
+  .mobius-eyebrow {
+    letter-spacing: 1px;
+    font-size: 9px;
+    gap: 7px;
+    margin-bottom: 15px;
+  }
+  .mobius-page .section-tools {
+    gap: 0;
+  }
+  .mobius-page .section-tools-grid {
+    gap: 14px;
+    margin-top: 0;
+  }
+  .mobius-page .section-tools .section-features {
+    grid-template-columns: 1fr;
+    gap: 12px;
+  }
+  .mobius-page .section-tools .section-feature {
+    padding: 10px 0 0 30px;
+  }
+  .mobius-page .section-tools .section-feature > span {
+    position: absolute;
+    top: 16px;
+  }
+  .mobius-page .section-tools .section-feature h3 {
+    font-size: 17px;
+    margin-bottom: 3px;
+  }
+  .mobius-page .section-tools .section-feature p {
+    line-height: 1.5;
+  }
+  .mobius-tool-strip {
+    padding: 0;
+    border: none;
+    gap: 5px;
+  }
+  .mobius-tool-strip span {
+    padding: 5px 9px;
+    letter-spacing: 0;
+  }
+  .mobius-footer {
+    padding-block: 14px 20px;
+    gap: 8px;
+  }
+  .mobius-footer nav {
+    gap: 14px;
+    flex-wrap: wrap;
+  }
+  .mobius-page[data-pinned='true'] .section-closing {
+    padding-bottom: 148px;
+  }
+}
+@media (max-width: 440px) {
+  .mobius-download-full {
+    display: none;
+  }
+  .mobius-download-short {
+    display: inline;
+  }
+}
+@media (max-width: 359px) {
+  .mobius-download-short {
+    display: none;
+  }
+  .mobius-header-cta {
+    width: 38px;
+    height: 38px;
+    padding: 0;
+  }
+  .mobius-header-cta svg {
+    width: 17px;
+  }
+}
+@media (max-height: 700px) {
+  .mobius-section {
+    padding-block: 78px 62px;
+  }
+  .mobius-section h1,
+  .mobius-section h2 {
+    font-size: clamp(30px, 4vw, 46px);
+    margin-bottom: 16px;
+  }
+  .mobius-page .section-tools .mobius-tool-strip {
+    display: none;
+  }
+  .mobius-page .section-tools .section-feature {
+    padding-top: 6px;
+  }
+  .mobius-page .section-providers {
+    margin-top: 16px;
+    padding-top: 12px;
+  }
+  .mobius-page .section-models .mobius-copy {
+    padding-block: 0;
+  }
+  .mobius-page .section-description {
+    margin-bottom: 18px;
+    line-height: 1.6;
+  }
+  .mobius-eyebrow {
+    margin-bottom: 14px;
+  }
+  .mobius-page .section-tools .section-feature p {
+    line-height: 1.45;
+  }
+}
+/* Short screens, reduced motion, and unsupported canvases use document flow. */
+.mobius-page[data-pinned='false'] .mobius-section {
+  min-height: 100svh;
+  scroll-margin-top: 0;
+  justify-content: center;
+}
+.mobius-page[data-pinned='false'] .mobius-shot,
+.mobius-page[data-pinned='false'] .mobius-footer {
+  position: relative;
+  inset: auto;
+  opacity: 1;
+  pointer-events: auto;
+}
+.mobius-page[data-pinned='false'] .mobius-shot {
+  padding: 0;
+  width: 100%;
+}
+.mobius-page[data-pinned='false'] .mobius-shot > * {
+  opacity: 1;
+  scale: none;
+  filter: none;
+}
+.mobius-page[data-pinned='false'] .mobius-scroll-cue {
+  display: none;
 }

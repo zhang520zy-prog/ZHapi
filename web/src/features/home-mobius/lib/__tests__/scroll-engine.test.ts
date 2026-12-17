@@ -18,6 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
+import { SCRAMBLE_GLYPHS } from '../glyph-field'
 import { createScrollEngine } from '../scroll-engine'
 
 let reduced = false
@@ -115,12 +116,66 @@ it('pause and unmount release animation work and a destroyed sculpture cannot re
   expect(disconnect).toHaveBeenCalledOnce()
 })
 
+it('the whole ring flows at rest and resumes at the paused positions', () => {
+  const canvas = document.createElement('canvas')
+  const context = canvas.getContext('2d')
+  if (!context) throw new Error('Expected a canvas context')
+  const transforms = vi.mocked(
+    context.setTransform as (...args: number[]) => void
+  )
+  const engine = createScrollEngine(canvas, () => 0)
+  const positions = (now: number) => {
+    transforms.mockClear()
+    nextFrame(now)
+    // Compare occupied pixels, independent of glyph swaps and depth sorting.
+    const pixels = new Set<number>()
+    for (const args of transforms.mock.calls) {
+      if (args.length !== 6) continue
+      const x = Math.round(args[4])
+      const y = Math.round(args[5])
+      if (x > 0 && y > 0) pixels.add(y * canvas.width + x)
+    }
+    return pixels
+  }
+  engine?.setActive(true)
+  const initial = positions(1000)
+  const moving = positions(1100)
+  expect(initial.size).toBeGreaterThan(1500)
+  const moved = [...initial].filter((pixel) => !moving.has(pixel))
+  expect(moved.length).toBeGreaterThan(initial.size * 0.6)
+  engine?.setActive(false)
+  expect(frames.size).toBe(0)
+  engine?.setActive(true)
+  expect(positions(6000)).toEqual(moving)
+  expect(positions(6100)).not.toEqual(moving)
+  engine?.destroy()
+})
+
 it('an unavailable canvas context returns no engine and schedules nothing', () => {
   vi.mocked(HTMLCanvasElement.prototype.getContext).mockReturnValue(null)
   expect(
     createScrollEngine(document.createElement('canvas'), () => 0)
   ).toBeNull()
   expect(frames.size).toBe(0)
+})
+
+it('renders mixed data glyphs and decodes headings without Japanese kana', () => {
+  const canvas = document.createElement('canvas')
+  const context = canvas.getContext('2d')
+  if (!context) throw new Error('Expected a canvas context')
+  const engine = createScrollEngine(canvas, () => 0)
+  const atlas = vi
+    .mocked(context.fillText)
+    .mock.calls.map(([glyph]) => glyph)
+    .join('')
+  expect(atlas).toMatch(/\p{Script=Han}/u)
+  expect(atlas).toMatch(/[A-Za-z]/)
+  expect(atlas).toMatch(/\d/)
+  expect(atlas).toMatch(/\p{Math}/u)
+  expect(atlas + SCRAMBLE_GLYPHS).not.toMatch(
+    /[\p{Script=Katakana}\p{Script=Hiragana}\u30fc\uff70]/u
+  )
+  engine?.destroy()
 })
 
 it('the drawn stage follows a scroll jump smoothly instead of cutting to it', () => {

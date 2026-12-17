@@ -1,4 +1,3 @@
-import { Link } from '@tanstack/react-router'
 /*
 Copyright (C) 2023-2026 QuantumNous
 
@@ -17,20 +16,29 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { ArrowDown, ArrowRight, ArrowUpRight } from 'lucide-react'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { Link } from '@tanstack/react-router'
+import { ArrowDown, ArrowUpRight, Download } from 'lucide-react'
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { LanguageSwitcher } from '@/components/language-switcher'
 import { Button } from '@/components/ui/button'
 import { useTheme } from '@/context/theme-provider'
+import { useMediaQuery } from '@/hooks/use-media-query'
 import { toIntlLocale } from '@/i18n/languages'
 import { useAuthStore } from '@/stores/auth-store'
 
 import '@/styles/home-mobius.css'
 
 import { DataSculpture } from './components/data-sculpture'
-import { RELAYDESK_RELEASES_URL } from './constants'
+import { RelayDeskDownloads } from './components/relaydesk-downloads'
+import { SCRAMBLE_GLYPHS } from './lib/glyph-field'
 import {
   autoplayAt,
   sectionReveal,
@@ -38,10 +46,9 @@ import {
   type AutoplayStop,
 } from './lib/scroll-morph'
 
-const SCRAMBLE = '01アイウカキクサシ数链流源∑<>[]{}#$%01'
-const DECODE_MS = 900
+const DECODE_MS = 440
 /** Seconds each section rests on screen while autoplaying, then seconds to glide on. */
-const AUTOPLAY_HOLD = [3.2, 4, 4.2, 5, 6]
+const AUTOPLAY_HOLD = [4, 4, 6, 6, 6]
 const AUTOPLAY_MOVE = [3.4, 3.6, 5.6, 5.2]
 
 /**
@@ -50,8 +57,9 @@ const AUTOPLAY_MOVE = [3.4, 3.6, 5.6, 5.2]
  */
 function decodeHeading(heading: HTMLElement, reveal: number) {
   let overlay = heading.querySelector<HTMLElement>(':scope > .mobius-decode')
-  if (reveal >= 0.999) {
+  if (reveal >= 0.8) {
     heading.dataset.decoding = 'false'
+    overlay?.remove()
     return
   }
   if (!overlay) {
@@ -78,7 +86,7 @@ function decodeHeading(heading: HTMLElement, reveal: number) {
       next +=
         index < resolved || char.trim() === ''
           ? char
-          : SCRAMBLE[(index * 7 + tick) % SCRAMBLE.length]
+          : SCRAMBLE_GLYPHS[(index * 7 + tick) % SCRAMBLE_GLYPHS.length]
       index++
     }
     text.data = next
@@ -95,7 +103,13 @@ export function MobiusHome() {
   const { t, i18n } = useTranslation()
   const user = useAuthStore((s) => s.auth.user)
   const pageRef = useRef<HTMLDivElement>(null)
-  const sections = useRef<(HTMLElement | null)[]>([])
+  const pausedRef = useRef(false)
+  const stops = useRef<AutoplayStop[]>([])
+  const stage = useRef(0)
+  const [supported, setSupported] = useState(true)
+  const reduced = useMediaQuery('(prefers-reduced-motion: reduce)')
+  const short = useMediaQuery('(max-height: 540px)')
+  const pinned = supported && !reduced && !short
   const decoded = useRef<boolean[]>([])
   const [cueGone, setCueGone] = useState(false)
   const [paused, setPaused] = useState(false)
@@ -108,12 +122,7 @@ export function MobiusHome() {
   // ZH Api is this site's own brand; the backend default system name is not shown here.
   const siteName = 'ZH Api'
 
-  const readStage = useCallback(() => {
-    const centers = sections.current.map((section) =>
-      section ? section.offsetTop + section.offsetHeight / 2 : 0
-    )
-    return stageAt(window.scrollY + window.innerHeight / 2, centers)
-  }, [])
+  const readStage = useCallback(() => stage.current, [])
 
   // Scope html-level styles (smooth scroll, scroll padding) to this page only;
   // the attribute is removed on unmount so the console keeps its own behaviour.
@@ -145,83 +154,136 @@ export function MobiusHome() {
     }
   }, [theme])
 
-  useEffect(() => {
-    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)')
+  // Resolve deep links before the canvas draws its first frame.
+  useLayoutEffect(() => {
+    const page = pageRef.current
+    if (!page) return
+    const shots = [...page.querySelectorAll<HTMLElement>('.mobius-section')]
+    const headings = shots.map((shot) =>
+      shot.querySelector<HTMLElement>('h1, h2')
+    )
+    let centers: number[] = []
+    let heights: number[] = []
+    let viewport = 0
     let frame = 0
+    let lastDecode = 0
     const decodes = new Map<number, number>()
     const decodeStep = (now: number) => {
-      for (const [index, started] of decodes) {
-        const heading =
-          sections.current[index]?.querySelector<HTMLElement>('h1, h2')
-        const progress = Math.min(1, (now - started) / DECODE_MS)
-        if (heading) decodeHeading(heading, progress)
-        if (progress >= 1) decodes.delete(index)
+      if (now - lastDecode >= 55) {
+        lastDecode = now
+        for (const [index, started] of decodes) {
+          const heading = headings[index]
+          const progress = (now - started) / DECODE_MS
+          if (heading) decodeHeading(heading, progress)
+          if (progress >= 0.8) decodes.delete(index)
+        }
       }
-      if (decodes.size) frame = requestAnimationFrame(decodeStep)
-      else frame = 0
+      frame = decodes.size ? requestAnimationFrame(decodeStep) : 0
     }
     const update = () => {
-      const viewport = window.innerHeight
-      sections.current.forEach((section, index) => {
-        if (!section) return
-        const box = section.getBoundingClientRect()
-        const state = sectionReveal(box.top, box.height, viewport)
-        const reveal = reduced.matches ? 1 : state.reveal
+      const y = window.scrollY
+      stage.current = stageAt(y + viewport / 2, centers)
+      setCueGone(y > viewport * 0.15)
+      if (!pinned) return
+      shots.forEach((section, index) => {
+        const height = heights[index]
+        const { reveal, offset } = sectionReveal(
+          centers[index] - height / 2 - y,
+          height,
+          viewport
+        )
+        const visible = reveal > 0.01
+        if (!visible && section.dataset.visible === 'false') return
         section.style.setProperty('--reveal', reveal.toFixed(3))
-        section.style.setProperty('--offset', state.offset.toFixed(3))
-        section.dataset.visible = String(reveal > 0.01)
+        section.style.setProperty('--offset', offset.toFixed(3))
+        section.dataset.visible = String(visible)
         section.dataset.active = String(reveal > 0.5)
-        if (index === sections.current.length - 1) {
-          pageRef.current?.style.setProperty('--closing', reveal.toFixed(3))
-          if (pageRef.current) {
-            pageRef.current.dataset.closing = String(reveal > 0.5)
-          }
+        if (index === shots.length - 1) {
+          page.style.setProperty('--closing', reveal.toFixed(3))
+          page.dataset.closing = String(reveal > 0.5)
         }
-        // Headings decode once each time their section arrives, never mid-scroll frozen.
-        if (reveal > 0.45 && !decoded.current[index]) {
+        // Keep the opening title readable from first paint. Decode subsequent
+        // headings as the camera approaches, never after it has come to rest.
+        if (index && reveal > 0.15 && !decoded.current[index]) {
           decoded.current[index] = true
-          if (!reduced.matches) {
+          if (!pausedRef.current && reveal < 0.95) {
             decodes.set(index, performance.now())
             if (!frame) frame = requestAnimationFrame(decodeStep)
           }
         }
-        if (reveal < 0.02) decoded.current[index] = false
+        if (!visible) decoded.current[index] = false
       })
-      // The hero rests a little below the top, so the hint waits for a real move away.
-      setCueGone(window.scrollY > window.innerHeight * 0.15)
     }
-    // Copy is pinned to the screen, so focusing a link in a later shot must move
-    // the timeline there; the browser cannot scroll a fixed element into view.
-    const onFocus = (event: FocusEvent) => {
-      const section = sections.current.find(
-        (item) =>
-          item && event.target instanceof Node && item.contains(event.target)
+    // Read the document geometry together, only when layout changes.
+    const measure = () => {
+      viewport = window.innerHeight
+      const max = document.documentElement.scrollHeight - viewport
+      heights = shots.map((section) => section.offsetHeight)
+      centers = shots.map(
+        (section, index) => section.offsetTop + heights[index] / 2
       )
-      if (!section) return
-      window.scrollTo({
+      stops.current = centers.map((center, index) => ({
         top:
-          section.offsetTop + section.offsetHeight / 2 - window.innerHeight / 2,
-        behavior: 'instant',
+          index === shots.length - 1 ? max : Math.max(0, center - viewport / 2),
+        hold: AUTOPLAY_HOLD[index],
+        move: AUTOPLAY_MOVE[index] ?? 0,
+      }))
+      shots.forEach((section, index) => {
+        // Native links, repeated clicks and browser history all use the same alignment.
+        section.style.scrollMarginTop = pinned
+          ? `${(viewport - heights[index]) / 2}px`
+          : ''
       })
+      update()
     }
+    const onFocus = (event: FocusEvent) => {
+      if (!pinned || !(event.target instanceof Element)) return
+      const target = event.target
+      const index = shots.findIndex((section) => section.contains(target))
+      // Native anchor navigation focuses the section while scrolling to it.
+      // Only correct focus for controls reached directly with the keyboard.
+      if (
+        index >= 0 &&
+        target !== shots[index] &&
+        shots[index].dataset.active !== 'true'
+      ) {
+        window.scrollTo({ top: stops.current[index].top, behavior: 'instant' })
+      } else if (target.closest('.mobius-footer')) {
+        window.scrollTo({
+          top: stops.current[shots.length - 1].top,
+          behavior: 'instant',
+        })
+      }
+    }
+    measure()
+    const target = shots.find(
+      (shot) => shot.id && shot.id === window.location.hash.slice(1)
+    )
+    target?.scrollIntoView({ behavior: 'instant' })
+    if (target) update()
+    const observer = new ResizeObserver(measure)
+    shots.forEach((shot) => observer.observe(shot))
     document.addEventListener('focusin', onFocus)
-    update()
     window.addEventListener('scroll', update, { passive: true })
-    window.addEventListener('resize', update)
+    window.addEventListener('resize', measure)
     return () => {
+      observer.disconnect()
       document.removeEventListener('focusin', onFocus)
       window.removeEventListener('scroll', update)
-      window.removeEventListener('resize', update)
+      window.removeEventListener('resize', measure)
       cancelAnimationFrame(frame)
+      for (const index of decodes.keys()) {
+        const heading = headings[index]
+        if (heading) decodeHeading(heading, 1)
+      }
     }
-  }, [])
+  }, [pinned])
 
   // Autoplay: the page plays itself from the hero to the ocean on load. Any wheel,
   // touch, key or pointer input hands control back to the visitor for good.
-  const pausedRef = useRef(paused)
   pausedRef.current = paused
   useEffect(() => {
-    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
+    if (!pinned || window.location.hash || window.scrollY > 0) return
     // `?autoplay=0` keeps the page still, for screenshots and design review.
     if (new URLSearchParams(window.location.search).get('autoplay') === '0') {
       return
@@ -230,28 +292,6 @@ export function MobiusHome() {
     let elapsed = 0
     let last = 0
     let stopped = false
-    const stops = (): AutoplayStop[] => {
-      const max = document.documentElement.scrollHeight - window.innerHeight
-      const list = sections.current.map((section, index) => ({
-        top: section
-          ? Math.max(
-              0,
-              Math.min(
-                max,
-                section.offsetTop +
-                  section.offsetHeight / 2 -
-                  window.innerHeight / 2
-              )
-            )
-          : 0,
-        hold: AUTOPLAY_HOLD[index] ?? 4,
-        move: AUTOPLAY_MOVE[index] ?? 4,
-      }))
-      // Finish at the very bottom so the footer comes into view too.
-      const last = list.at(-1)
-      if (last) last.top = max
-      return list
-    }
     const stop = () => {
       stopped = true
       cancelAnimationFrame(frame)
@@ -264,8 +304,10 @@ export function MobiusHome() {
       if (!pausedRef.current && document.visibilityState === 'visible') {
         elapsed += delta
       }
-      const { top, done } = autoplayAt(elapsed, stops())
-      window.scrollTo({ top, behavior: 'instant' })
+      const { top, done } = autoplayAt(elapsed, stops.current)
+      if (Math.abs(window.scrollY - top) > 0.5) {
+        window.scrollTo({ top, behavior: 'instant' })
+      }
       if (done) {
         stop()
         return
@@ -285,7 +327,17 @@ export function MobiusHome() {
     const onKey = (event: KeyboardEvent) => {
       if (SCROLL_KEYS.has(event.key)) stop()
     }
-    const events = ['wheel', 'touchmove'] as const
+    const onPointer = (event: PointerEvent) => {
+      if (
+        event.target instanceof Element &&
+        event.target.closest('.mobius-motion-controls')
+      ) {
+        return
+      }
+      stop()
+    }
+    const events = ['wheel', 'touchmove', 'hashchange'] as const
+    window.addEventListener('pointerdown', onPointer)
     for (const name of events) {
       window.addEventListener(name, stop, { passive: true, once: true })
     }
@@ -296,19 +348,18 @@ export function MobiusHome() {
     return () => {
       stop()
       for (const name of events) window.removeEventListener(name, stop)
+      window.removeEventListener('pointerdown', onPointer)
       window.removeEventListener('keydown', onKey)
       delete document.documentElement.dataset.autoplay
     }
-  }, [])
-
-  const register = (index: number) => (node: HTMLElement | null) => {
-    sections.current[index] = node
-  }
+  }, [pinned])
 
   return (
     <div
       ref={pageRef}
       className='mobius-page mobius-scroll'
+      data-pinned={pinned}
+      data-paused={paused}
       id='top'
       lang={toIntlLocale(i18n.resolvedLanguage || i18n.language)}
     >
@@ -326,25 +377,36 @@ export function MobiusHome() {
         <nav aria-label={t('Main navigation')}>
           <a href='#top'>{t('Homepage')}</a>
           <Link to='/pricing'>{t('Models')}</Link>
-          <Link to='/dashboard'>{t('Console')}</Link>
+          {!user && <Link to='/dashboard'>{t('Console')}</Link>}
           <a href='#relaydesk'>
             RelayDesk <span className='mobius-nav-dot' />
           </a>
         </nav>
         <div className='mobius-header-actions'>
           <LanguageSwitcher />
+          <Link
+            className='mobius-account'
+            to={user ? '/dashboard' : '/sign-in'}
+          >
+            {user ? t('Console') : t('Sign In')}
+          </Link>
           <Button
             className='mobius-button mobius-header-cta'
             role='link'
-            render={<Link to={user ? '/dashboard' : '/sign-in'} />}
+            render={<a href='#relaydesk' />}
+            aria-label={t('Download RelayDesk')}
           >
-            {user ? t('Console') : t('Sign In')}
-            <ArrowUpRight aria-hidden='true' />
+            <Download aria-hidden='true' />
+            <span className='mobius-download-full'>
+              {t('Download RelayDesk')}
+            </span>
+            <span className='mobius-download-short'>{t('Download')}</span>
           </Button>
         </div>
       </header>
 
       <DataSculpture
+        onSupportChange={setSupported}
         paused={paused}
         onPauseChange={() => setPaused((value) => !value)}
         readStage={readStage}
@@ -352,7 +414,6 @@ export function MobiusHome() {
 
       <main id='main' tabIndex={-1} className='mobius-flow'>
         <section
-          ref={register(0)}
           className='mobius-section section-hero'
           aria-labelledby='mobius-title'
         >
@@ -360,7 +421,7 @@ export function MobiusHome() {
             <div className='mobius-copy'>
               <p className='mobius-eyebrow'>
                 <span />
-                {t('One connection. Infinite possibilities.')}
+                {t('AI API relay')}
               </p>
               <h1 id='mobius-title'>
                 {t('Intelligence,')}
@@ -368,7 +429,7 @@ export function MobiusHome() {
               </h1>
               <p className='section-description'>
                 {t(
-                  'Connect your tools to a world of AI. One API, a continuous flow of possibilities.'
+                  'Connect your apps to multiple AI models with a single API key. Manage keys and track usage in the console.'
                 )}
               </p>
               <div className='mobius-actions'>
@@ -386,8 +447,8 @@ export function MobiusHome() {
                   role='link'
                   render={<a href='#relaydesk' />}
                 >
-                  {t('Discover RelayDesk')}
-                  <ArrowRight aria-hidden='true' />
+                  {t('Download RelayDesk')}
+                  <Download aria-hidden='true' />
                 </Button>
               </div>
             </div>
@@ -416,7 +477,6 @@ export function MobiusHome() {
         </section>
 
         <section
-          ref={register(1)}
           id='models'
           className='mobius-section section-models'
           aria-labelledby='model-title'
@@ -459,8 +519,8 @@ export function MobiusHome() {
         </section>
 
         <section
-          ref={register(2)}
           id='relaydesk'
+          tabIndex={-1}
           className='mobius-section section-desktop'
           aria-labelledby='desktop-title'
         >
@@ -475,30 +535,15 @@ export function MobiusHome() {
               </h2>
               <p className='section-description'>
                 {t(
-                  'Sign into your site, pick a model and tools; RelayDesk writes the endpoint, key, and model into your local AI tools in one click.'
+                  'Choose a model in the desktop app and set up Claude Code, Codex, or Gemini CLI in one click.'
                 )}
               </p>
-              <Button
-                className='mobius-button'
-                role='link'
-                render={
-                  <a
-                    href={RELAYDESK_RELEASES_URL}
-                    target='_blank'
-                    rel='noopener noreferrer'
-                  />
-                }
-              >
-                {t('Download RelayDesk')}
-                <ArrowUpRight aria-hidden='true' />
-              </Button>
-              <span className='mobius-platforms'>macOS / Windows / Linux</span>
+              <RelayDeskDownloads />
             </div>
           </div>
         </section>
 
         <section
-          ref={register(3)}
           id='tools'
           className='mobius-section section-tools'
           aria-labelledby='tools-title'
@@ -519,19 +564,19 @@ export function MobiusHome() {
               <div className='section-features'>
                 <div className='section-feature'>
                   <span>01</span>
-                  <h3>{t('One-click apply')}</h3>
+                  <h3>{t('One-click setup')}</h3>
                   <p>
                     {t(
-                      'Auto-creates a grouped API key; endpoint, key, and model are written into Claude Code, Codex, and Gemini CLI.'
+                      'Apply the endpoint, API key, and model without editing config files.'
                     )}
                   </p>
                 </div>
                 <div className='section-feature'>
                   <span>02</span>
-                  <h3>{t('Site overview')}</h3>
+                  <h3>{t('Usage overview')}</h3>
                   <p>
                     {t(
-                      'Balance, total spend, and 7-day usage stay visible after sign-in; switching models switches configs.'
+                      'Check your balance, total spend, and usage over the last 7 days.'
                     )}
                   </p>
                 </div>
@@ -540,7 +585,7 @@ export function MobiusHome() {
                   <h3>{t('Diagnostics export')}</h3>
                   <p>
                     {t(
-                      'One-click export of sanitized logs plus environment report — no more screenshot ping-pong when reporting issues.'
+                      'Check your environment and export redacted logs for support.'
                     )}
                   </p>
                 </div>
@@ -550,7 +595,6 @@ export function MobiusHome() {
         </section>
 
         <section
-          ref={register(4)}
           className='mobius-section section-closing'
           aria-labelledby='closing-title'
         >

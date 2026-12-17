@@ -2,8 +2,12 @@
 
 export const DATA_GLYPHS = [
   // Binary digits recur so the stream reads as machine data, not decoration.
-  ...'0101100110100101ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789アイウエオカキクケコサシスセソタチツテトナニヌネノハヒフヘホマミムメモヤユヨラリルレロワヲン零壹数链流源光云网模态联接序元语界讯算ⅠⅡⅢⅣⅤⅥⅦⅧⅨⅩ∞∆∑±×÷<>[]{}⟐◈◇○△□:;=+*',
+  ...'0101100110100101ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789',
+  ...'零壹数链流源光云网模态联接序元语界讯算节点码传输频脉冲映射密钥矩阵轨道量域引擎帧字节通路',
+  ...'ⅠⅡⅢⅣⅤⅥⅦⅧⅨⅩ∞∆∑±×÷<>[]{}⟐◈◇○△□:;=+*∇∫∂√≈≠≤≥⊕⊗∧∨πλΩΦΣΨ↗↘◆▥',
 ]
+
+export const SCRAMBLE_GLYPHS = '01AZ云网码字节矩阵数链流源∑Δ◇<>[]{}#$%01'
 
 /**
  * One 4π journey covers both sides of each lane without painting the surface twice.

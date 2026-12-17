@@ -92,13 +92,16 @@ const SHADES = [
   '#f3fff6',
 ]
 const BUCKETS = 48
+const DESKTOP_LANES = 16
+const DESKTOP_PER_LANE = 560
+const MAX_PARTICLES = DESKTOP_LANES * DESKTOP_PER_LANE
 /** Thickness noise per shape: the ring's sheets stay crisp, the sea and DNA a little loose. */
 const JITTER = [0.12, 1, 0.55, 1, 0.7]
 
 /** Lanes across the band, glyphs along each lane; seeded so every load is identical. */
 export function createParticles(compact: boolean): Particle[] {
-  const lanes = compact ? 10 : 16
-  const perLane = compact ? 380 : 560
+  const lanes = compact ? 10 : DESKTOP_LANES
+  const perLane = compact ? 380 : DESKTOP_PER_LANE
   let seed = 20261106
   const random = () => {
     seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0
@@ -146,7 +149,7 @@ function createAtlas() {
   const ctx = atlas.getContext('2d')
   if (!ctx) return atlas
   ctx.font =
-    '34px "SFMono-Regular", Menlo, "Hiragino Kaku Gothic ProN", "PingFang SC", monospace'
+    '34px "SFMono-Regular", Menlo, "PingFang SC", "Microsoft YaHei", monospace'
   ctx.textAlign = 'center'
   ctx.textBaseline = 'middle'
   for (let shade = 0; shade < SHADES.length; shade++) {
@@ -197,8 +200,7 @@ export function createScrollEngine(
   const reduced = window.matchMedia('(prefers-reduced-motion: reduce)')
   const atlas = createAtlas()
   const grain = createGrain()
-  const desktop = createParticles(false)
-  const mobile = createParticles(true)
+  let particles: Particle[] = []
   const dust = Array.from({ length: 70 }, (_, index) => ({
     x: (index * 0.618034) % 1,
     y: (index * 0.754877) % 1,
@@ -214,18 +216,19 @@ export function createScrollEngine(
     { x: 0, y: 0, z: 0 },
     { x: 0, y: 0, z: 0 },
   ]
-  const order = new Int32Array(desktop.length)
+  const order = new Int32Array(MAX_PARTICLES)
   const heads = new Int32Array(BUCKETS)
-  const drawX = new Float32Array(desktop.length)
-  const drawY = new Float32Array(desktop.length)
-  const drawZ = new Float32Array(desktop.length)
-  const drawAngle = new Float32Array(desktop.length)
-  const drawSize = new Float32Array(desktop.length)
-  const drawStretch = new Float32Array(desktop.length)
-  const drawAlpha = new Float32Array(desktop.length)
-  const drawShade = new Uint8Array(desktop.length)
-  let width = 1
-  let height = 1
+  const drawX = new Float32Array(MAX_PARTICLES)
+  const drawY = new Float32Array(MAX_PARTICLES)
+  const drawZ = new Float32Array(MAX_PARTICLES)
+  const drawAngle = new Float32Array(MAX_PARTICLES)
+  const drawSize = new Float32Array(MAX_PARTICLES)
+  const drawStretch = new Float32Array(MAX_PARTICLES)
+  const drawAlpha = new Float32Array(MAX_PARTICLES)
+  const drawShade = new Uint8Array(MAX_PARTICLES)
+  const drawLinks = new Int32Array(MAX_PARTICLES)
+  let width = 0
+  let height = 0
   let pixelRatio = 1
   let vignette: CanvasGradient | null = null
   let grainPattern: CanvasPattern | null = null
@@ -284,6 +287,16 @@ export function createScrollEngine(
     out: Vec3
   ) {
     const poses = posesFor(width < 700)
+    // Held shots only need one surface. In particular, don't sample the
+    // entire ocean while the camera is still looking into the tunnel.
+    if (mix === 0 || mix === 1) {
+      if (mix === 0) {
+        shapeAt(from, particle, u, v, a)
+        return placePoint(a, poseA, yawA, unitA, width, height, out)
+      }
+      shapeAt(to, particle, u, v, b)
+      return placePoint(b, poses[to], yawB, unitB, width, height, out)
+    }
     if (from === VORTEX_INDEX) {
       // Drawn into the core: the streams accelerate down the tunnel first.
       const suck = smootherstep(mix / 0.32)
@@ -320,12 +333,6 @@ export function createScrollEngine(
       a.y += Math.cos(theta) * peel
     }
     placePoint(a, poseA, yawA, unitA, width, height, placedA)
-    if (mix <= 0) {
-      out.x = placedA.x
-      out.y = placedA.y
-      out.z = placedA.z
-      return out
-    }
     shapeAt(to, particle, u, v, b)
     placePoint(b, poses[to], yawB, unitB, width, height, placedB)
     out.x = placedA.x + (placedB.x - placedA.x) * mix
@@ -998,7 +1005,6 @@ export function createScrollEngine(
   function draw() {
     const compact = width < 700
     const poses = posesFor(compact)
-    const particles = compact ? mobile : desktop
     const segment = segmentAt(stage)
     from = segment.from
     to = segment.to
@@ -1094,10 +1100,6 @@ export function createScrollEngine(
       const u = (((particle.u + flow * particle.speed) % 1) + 1) % 1
       sampleDepth = 0
       sample(particle, u, particle.v, local, energy, points[0])
-      const depthHere = sampleDepth
-      sample(particle, u + 0.0025, particle.v, local, energy, points[1])
-      sample(particle, u, particle.v + 0.03, local, energy, points[2])
-      sampleDepth = depthHere
       const p = points[0]
       const depth = camera - p.z
       if (depth < distance * 0.16) continue
@@ -1105,6 +1107,10 @@ export function createScrollEngine(
       const x = halfW + p.x * scale
       const y = halfH + p.y * scale
       if (x < -60 || x > width + 60 || y < -60 || y > height + 60) continue
+      // Calculate the surface normal only for visible glyphs.
+      const depthHere = sampleDepth
+      sample(particle, u + 0.0025, particle.v, local, energy, points[1])
+      sample(particle, u, particle.v + 0.03, local, energy, points[2])
       const ahead = points[1]
       const aheadScale = distance / Math.max(1, camera - ahead.z)
       const angle = tangentAngle(
@@ -1147,7 +1153,7 @@ export function createScrollEngine(
         1 -
         clearCopy * (1 - smootherstep((Math.hypot(ex, ey) - 0.7) / 0.5)) * 0.85
       // Deep sheets of the sea fade into the dark, like water getting deeper.
-      const deep = oceanWeight * Math.min(1, sampleDepth * 0.5)
+      const deep = oceanWeight * Math.min(1, depthHere * 0.5)
       const alpha =
         (1 - deep * 0.85) *
         particle.alpha *
@@ -1242,13 +1248,26 @@ export function createScrollEngine(
     canvas.dataset.stage = stage.toFixed(3)
     canvas.dataset.glyphs = String(count)
   }
-  const drawLinks = new Int32Array(desktop.length)
-
   function resize() {
+    if (disposed) return
     const bounds = canvas.getBoundingClientRect()
+    const ratio = Math.min(window.devicePixelRatio || 1, 2)
+    if (
+      particles.length &&
+      bounds.width === width &&
+      bounds.height === height &&
+      ratio === pixelRatio
+    ) {
+      return
+    }
+    const compact = bounds.width < 700
+    const wasCompact = width < 700
+    if (!particles.length || compact !== wasCompact) {
+      particles = createParticles(compact)
+    }
     width = Math.max(1, bounds.width)
     height = Math.max(1, bounds.height)
-    pixelRatio = Math.min(window.devicePixelRatio || 1, 2)
+    pixelRatio = ratio
     canvas.width = Math.round(width * pixelRatio)
     canvas.height = Math.round(height * pixelRatio)
     vignette = ctx.createRadialGradient(
@@ -1296,8 +1315,8 @@ export function createScrollEngine(
     setActive(next) {
       if (disposed) return
       const shouldRun = next && !reduced.matches
-      if (!shouldRun) render()
       if (active === shouldRun) return
+      if (reduced.matches) render()
       active = shouldRun
       cancelAnimationFrame(frameId)
       if (active) {
@@ -1308,7 +1327,7 @@ export function createScrollEngine(
     render,
     setIcons(next) {
       icons = next
-      if (!active) render()
+      if (!active && stage > 1) render()
     },
     destroy() {
       disposed = true

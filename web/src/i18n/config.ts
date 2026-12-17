@@ -16,27 +16,43 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import i18n from 'i18next'
+import i18n, { type BackendModule } from 'i18next'
 import LanguageDetector from 'i18next-browser-languagedetector'
 import { initReactI18next } from 'react-i18next'
 
 import { convertDetectedLanguage } from './languages'
-import en from './locales/en.json'
-import zhTW from './locales/zh-TW.json'
-import zhCN from './locales/zh.json'
 
-export const resources = {
-  en,
-  zhCN,
-  zhTW,
-} as const
+const localeBackend: BackendModule = {
+  type: 'backend',
+  init() {},
+  async read(language, _namespace, done) {
+    const english = () => import('./locales/en.json')
+    // The catalogs are synchronized. Fetch English only on demand, including
+    // when a localized chunk is unavailable during a deployment.
+    let locale
+    try {
+      if (language === 'zhCN') {
+        locale = await import('./locales/zh.json').catch(english)
+      } else if (language === 'zhTW') {
+        locale = await import('./locales/zh-TW.json').catch(english)
+      } else {
+        locale = await english()
+      }
+    } catch (error) {
+      done(error instanceof Error ? error : String(error), false)
+      return
+    }
+    done(null, locale.default.translation)
+  },
+}
 
-i18n
+export const i18nReady = i18n
+  .use(localeBackend)
   .use(LanguageDetector)
   .use(initReactI18next)
   .init({
-    resources,
-    fallbackLng: 'en',
+    initAsync: false,
+    fallbackLng: { zhCN: [], zhTW: [], default: ['en'] },
     supportedLngs: ['en', 'zhCN', 'zhTW'],
     load: 'currentOnly',
     nsSeparator: false, // Allow literal colons in keys (e.g., URLs, labels)
