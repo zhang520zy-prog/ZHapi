@@ -21,12 +21,15 @@ import (
 // 权限的管理员收到站内通知；普通用户与无权限角色不收到。
 func TestInvoiceRequestNotifiesReviewAdmins(t *testing.T) {
 	prevEnabled := operation_setting.InvoiceEnabled
+	prevItems, prevCats := operation_setting.InvoiceItemsText, operation_setting.InvoiceCategoriesText
 	prevMaster, prevRedis := common.IsMasterNode, common.RedisEnabled
 	t.Cleanup(func() {
 		operation_setting.InvoiceEnabled = prevEnabled
+		operation_setting.InvoiceItemsText, operation_setting.InvoiceCategoriesText = prevItems, prevCats
 		common.IsMasterNode, common.RedisEnabled = prevMaster, prevRedis
 	})
 	operation_setting.InvoiceEnabled = true
+	operation_setting.InvoiceItemsText, operation_setting.InvoiceCategoriesText = "", ""
 	common.IsMasterNode, common.RedisEnabled = true, false
 
 	db, _ := newAuditTestDatabase(t, "sqlite", "")

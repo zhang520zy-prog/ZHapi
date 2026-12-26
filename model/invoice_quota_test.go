@@ -17,8 +17,13 @@ func withInvoiceTables(t *testing.T) {
 	t.Helper()
 	require.NoError(t, DB.AutoMigrate(&InvoiceRequest{}, &SubscriptionOrder{}))
 	old := operation_setting.InvoiceEnabled
+	oldItems, oldCats := operation_setting.InvoiceItemsText, operation_setting.InvoiceCategoriesText
 	operation_setting.InvoiceEnabled = true
-	t.Cleanup(func() { operation_setting.InvoiceEnabled = old })
+	operation_setting.InvoiceItemsText, operation_setting.InvoiceCategoriesText = "", ""
+	t.Cleanup(func() {
+		operation_setting.InvoiceEnabled = old
+		operation_setting.InvoiceItemsText, operation_setting.InvoiceCategoriesText = oldItems, oldCats
+	})
 }
 
 func invoiceInput(amount string) CreateInvoiceInput {

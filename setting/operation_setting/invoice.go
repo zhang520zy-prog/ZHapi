@@ -31,8 +31,8 @@ var (
 	// InvoiceTypesText 每行一个类型：key|label|rate_bps。
 	// 为空时回落到默认三档（费率仍取上面的三个独立配置）。
 	InvoiceTypesText      = ""
-	InvoiceCategoriesText = "Production & living services\nInformation technology services\nSoftware services"
-	InvoiceItemsText      = "Technical service fee\nInformation service fee\nSoftware service fee"
+	InvoiceCategoriesText = "生产、生活服务\n信息技术服务\n软件服务"
+	InvoiceItemsText      = "技术服务费\n信息服务费\n软件服务费"
 )
 
 type InvoiceTypeDef struct {
