@@ -39,33 +39,13 @@ import { formatFeeRateBps } from '@/lib/format'
 import { getInvoiceOptions, listMyInvoices, type InvoiceRequest } from './api'
 import { ApplyInvoiceDialog } from './components/apply-dialog'
 import { isZeroCny } from './lib/cny'
+import {
+  INVOICE_STATUS_LABELS,
+  INVOICE_STATUS_VARIANTS,
+  INVOICE_TYPE_LABELS,
+} from './lib/labels'
 
 const PAGE_SIZE = 10
-
-const STATUS_LABELS: Record<string, string> = {
-  awaiting_payment: 'Awaiting payment',
-  pending: 'Pending issuance',
-  processing: 'Processing',
-  issued: 'Issued',
-  rejected: 'Rejected',
-}
-
-const STATUS_VARIANTS: Record<
-  string,
-  'outline' | 'secondary' | 'default' | 'destructive'
-> = {
-  awaiting_payment: 'outline',
-  pending: 'secondary',
-  processing: 'outline',
-  issued: 'default',
-  rejected: 'destructive',
-}
-
-const TYPE_LABELS: Record<string, string> = {
-  normal_fast: 'Standard (same-day)',
-  normal: 'Standard',
-  vat: 'VAT special',
-}
 
 export function InvoicePage() {
   const { t } = useTranslation()
@@ -109,7 +89,8 @@ export function InvoicePage() {
         header: t('Type'),
         cell: ({ row }) =>
           t(
-            TYPE_LABELS[row.original.invoice_type] ?? row.original.invoice_type
+            INVOICE_TYPE_LABELS[row.original.invoice_type] ??
+              row.original.invoice_type
           ),
       },
       {
@@ -126,8 +107,13 @@ export function InvoicePage() {
         accessorKey: 'status',
         header: t('Status'),
         cell: ({ row }) => (
-          <Badge variant={STATUS_VARIANTS[row.original.status] ?? 'outline'}>
-            {t(STATUS_LABELS[row.original.status] ?? row.original.status)}
+          <Badge
+            variant={INVOICE_STATUS_VARIANTS[row.original.status] ?? 'outline'}
+          >
+            {t(
+              INVOICE_STATUS_LABELS[row.original.status] ??
+                row.original.status
+            )}
           </Badge>
         ),
       },

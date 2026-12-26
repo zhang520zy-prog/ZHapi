@@ -16,30 +16,30 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import type { ColumnDef } from '@tanstack/react-table'
 import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { toast } from 'sonner'
 
 import { DataTablePage, useDataTable } from '@/components/data-table'
 import { ErrorState } from '@/components/error-state'
 import { SectionPageLayout } from '@/components/layout'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
 import { hasPermission } from '@/lib/admin-permissions'
 import { isHttpUrl } from '@/lib/content-format'
 import dayjs from '@/lib/dayjs'
-import { handleServerError } from '@/lib/handle-server-error'
+import { formatFeeRateBps } from '@/lib/format'
 import { ROLE } from '@/lib/roles'
 import { useAuthStore } from '@/stores/auth-store'
 
+import { adminListInvoices, type InvoiceRequest } from './api'
+import { ReviewInvoiceDialog } from './components/review-dialog'
 import {
-  adminListInvoices,
-  adminReviewInvoice,
-  type InvoiceRequest,
-} from './api'
+  INVOICE_STATUS_LABELS,
+  INVOICE_STATUS_VARIANTS,
+  INVOICE_TYPE_LABELS,
+} from './lib/labels'
 
 const EMPTY: never[] = []
 const ts = (v: number) => (v > 0 ? dayjs.unix(v).format('MM-DD HH:mm') : '—')
@@ -48,62 +48,82 @@ function InvoicesTab(props: { canReview: boolean }) {
   const { t } = useTranslation()
   const qc = useQueryClient()
   const invalidate = () => qc.invalidateQueries({ queryKey: ['invoice-admin'] })
-  const [inputs, setInputs] = useState<
-    Record<number, { note: string; file: string }>
-  >({})
   const [page, setPage] = useState(1)
+  const [selected, setSelected] = useState<InvoiceRequest | null>(null)
   const query = useQuery({
     queryKey: ['invoice-admin', 'invoices', page],
     queryFn: () => adminListInvoices({ p: page, page_size: 20 }),
   })
-  const review = useMutation({
-    mutationFn: ({
-      id,
-      action,
-      version,
-    }: {
-      id: number
-      action: 'processing' | 'issued' | 'rejected'
-      version: number
-    }) =>
-      adminReviewInvoice(id, {
-        action,
-        note: inputs[id]?.note || undefined,
-        file_url: inputs[id]?.file || undefined,
-        expected_version: version,
-      }),
-    onSuccess: () => {
-      toast.success(t('Reviewed'))
-      invalidate()
-    },
-    onError: (e) => handleServerError(e, t('Review failed')),
-  })
-  const setInput = (id: number, key: 'note' | 'file', value: string) =>
-    setInputs((prev) => {
-      const current = prev[id] ?? { note: '', file: '' }
-      return { ...prev, [id]: { ...current, [key]: value } }
-    })
   const columns = useMemo<ColumnDef<InvoiceRequest>[]>(
     () => [
       { accessorKey: 'id', header: 'ID' },
       { accessorKey: 'user_id', header: t('User') },
-      { accessorKey: 'buyer_name', header: t('Buyer') },
+      {
+        accessorKey: 'buyer_name',
+        header: t('Buyer'),
+        cell: ({ row }) => (
+          <div className='max-w-72'>
+            <div className='font-medium break-all'>
+              {row.original.buyer_name}
+            </div>
+            {row.original.tax_no ? (
+              <div className='text-muted-foreground text-xs break-all'>
+                {row.original.tax_no}
+              </div>
+            ) : null}
+            {row.original.details ? (
+              <div className='text-muted-foreground line-clamp-2 text-xs break-all'>
+                {row.original.details}
+              </div>
+            ) : null}
+          </div>
+        ),
+      },
+      {
+        accessorKey: 'invoice_type',
+        header: t('Type'),
+        cell: ({ row }) =>
+          t(
+            INVOICE_TYPE_LABELS[row.original.invoice_type] ??
+              row.original.invoice_type
+          ),
+      },
       {
         accessorKey: 'amount_cny',
         header: t('Amount'),
-        cell: ({ row }) => `¥${row.original.amount_cny}`,
+        cell: ({ row }) => (
+          <span className='tabular-nums'>¥{row.original.amount_cny}</span>
+        ),
       },
       {
         accessorKey: 'fee_cny',
         header: t('Fee'),
-        cell: ({ row }) => `¥${row.original.fee_cny}`,
+        cell: ({ row }) => (
+          <span className='tabular-nums'>
+            ¥{row.original.fee_cny} (
+            {formatFeeRateBps(row.original.fee_rate_bps)})
+          </span>
+        ),
       },
-      { accessorKey: 'item', header: t('Item') },
+      {
+        accessorKey: 'item',
+        header: t('Item'),
+        cell: ({ row }) => (
+          <div className='max-w-48 break-all'>{t(row.original.item)}</div>
+        ),
+      },
       {
         accessorKey: 'status',
         header: t('Status'),
         cell: ({ row }) => (
-          <Badge variant='outline'>{row.original.status}</Badge>
+          <Badge
+            variant={INVOICE_STATUS_VARIANTS[row.original.status] ?? 'outline'}
+          >
+            {t(
+              INVOICE_STATUS_LABELS[row.original.status] ??
+                row.original.status
+            )}
+          </Badge>
         ),
       },
       {
@@ -138,67 +158,18 @@ function InvoicesTab(props: { canReview: boolean }) {
           }
           if (!props.canReview) return null
           return (
-            <div className='flex min-w-72 flex-wrap items-center gap-1'>
-              <Input
-                className='w-32'
-                placeholder={t('File URL (for issuing)')}
-                value={inputs[inv.id]?.file ?? ''}
-                onChange={(e) => setInput(inv.id, 'file', e.target.value)}
-              />
-              <Input
-                className='w-32'
-                placeholder={t('Note (required to reject)')}
-                value={inputs[inv.id]?.note ?? ''}
-                onChange={(e) => setInput(inv.id, 'note', e.target.value)}
-              />
-              {inv.status === 'pending' ? (
-                <Button
-                  size='sm'
-                  variant='outline'
-                  onClick={() =>
-                    review.mutate({
-                      id: inv.id,
-                      action: 'processing',
-                      version: inv.version,
-                    })
-                  }
-                >
-                  {t('Start')}
-                </Button>
-              ) : null}
-              <Button
-                size='sm'
-                disabled={!(inputs[inv.id]?.file ?? '')}
-                onClick={() =>
-                  review.mutate({
-                    id: inv.id,
-                    action: 'issued',
-                    version: inv.version,
-                  })
-                }
-              >
-                {t('Issue')}
-              </Button>
-              <Button
-                size='sm'
-                variant='destructive'
-                disabled={!(inputs[inv.id]?.note ?? '')}
-                onClick={() =>
-                  review.mutate({
-                    id: inv.id,
-                    action: 'rejected',
-                    version: inv.version,
-                  })
-                }
-              >
-                {t('Reject')}
-              </Button>
-            </div>
+            <Button
+              size='sm'
+              variant='outline'
+              onClick={() => setSelected(inv)}
+            >
+              {t('Review')}
+            </Button>
           )
         },
       },
     ],
-    [t, inputs, review, props.canReview]
+    [t, props.canReview]
   )
   const { table } = useDataTable({
     columns,
@@ -214,13 +185,22 @@ function InvoicesTab(props: { canReview: boolean }) {
     enableSorting: false,
   })
   return (
-    <DataTablePage
-      table={table}
-      columns={columns}
-      isLoading={query.isPending}
-      emptyTitle={t('No invoice requests')}
-      paginationInFooter
-    />
+    <>
+      <DataTablePage
+        table={table}
+        columns={columns}
+        isLoading={query.isPending}
+        emptyTitle={t('No invoice requests')}
+        paginationInFooter
+      />
+      <ReviewInvoiceDialog
+        invoice={selected}
+        onOpenChange={(open) => {
+          if (!open) setSelected(null)
+        }}
+        onReviewed={invalidate}
+      />
+    </>
   )
 }
 
