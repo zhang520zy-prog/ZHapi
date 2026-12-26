@@ -86,7 +86,16 @@ func CreateInvoice(c *gin.Context) {
 		writeInvoiceError(c, err)
 		return
 	}
+	notifyInvoiceReviewAdmins(invoice)
 	common.ApiSuccess(c, invoice)
+}
+
+// notifyInvoiceReviewAdmins 申请进入待审核状态时异步通知有 invoice.review
+// 权限的管理员；通知失败不阻断申请流程。
+func notifyInvoiceReviewAdmins(invoice *model.InvoiceRequest) {
+	subject := fmt.Sprintf("新的开票申请 #%d", invoice.Id)
+	content := fmt.Sprintf("用户 #%d 提交了开票申请（单号 #%d，金额 ¥%s），待审核。", invoice.UserId, invoice.Id, invoice.AmountCny)
+	go service.NotifyInvoiceReviewAdmins(subject, content)
 }
 
 // createDirectInvoice 直接支付：校验字段后拉起收银台订单，申请与订单
@@ -199,10 +208,18 @@ func InvoiceEpayNotify(c *gin.Context) {
 	if verifyInfo.TradeStatus == epay.StatusTradeSuccess {
 		LockOrder(verifyInfo.ServiceTradeNo)
 		defer UnlockOrder(verifyInfo.ServiceTradeNo)
-		if _, err := model.SettleInvoiceEpay(verifyInfo.ServiceTradeNo, verifyInfo.Type, verifyInfo.Money); err != nil {
+		alreadyDone, err := model.SettleInvoiceEpay(verifyInfo.ServiceTradeNo, verifyInfo.Type, verifyInfo.Money)
+		if err != nil {
 			logger.LogError(c.Request.Context(), fmt.Sprintf("易支付 发票手续费核销失败 trade_no=%s error=%q", verifyInfo.ServiceTradeNo, err.Error()))
 			_, _ = c.Writer.Write([]byte("fail"))
 			return
+		}
+		if !alreadyDone {
+			var invoice model.InvoiceRequest
+			if err := model.DB.Where("trade_no = ?", verifyInfo.ServiceTradeNo).Take(&invoice).Error; err == nil &&
+				invoice.Status == model.InvoiceStatusPending {
+				notifyInvoiceReviewAdmins(&invoice)
+			}
 		}
 	}
 	_, _ = c.Writer.Write([]byte("success"))
