@@ -355,6 +355,16 @@ func TestTaskPluginBindIsRootOnlyUntilGranted(t *testing.T) {
 	assert.False(t, Can(2, common.RoleAdminUser, TaskPluginBind))
 }
 
+func TestInvoiceResourceDefaults(t *testing.T) {
+	db := newAuthzTestDB(t)
+	require.NoError(t, Init(db))
+
+	assert.True(t, Can(2, common.RoleAdminUser, InvoiceRead))
+	assert.True(t, Can(2, common.RoleAdminUser, InvoiceReview))
+	assert.True(t, Can(1, common.RoleRootUser, InvoiceReview))
+	assert.False(t, Can(3, common.RoleCommonUser, InvoiceRead))
+}
+
 func TestDistributorResourceDefaults(t *testing.T) {
 	db := newAuthzTestDB(t)
 	require.NoError(t, Init(db))
