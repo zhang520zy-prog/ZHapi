@@ -338,6 +338,20 @@ func getPublishTime(item map[string]interface{}) time.Time {
 
 func GetAnnouncements() []map[string]interface{} {
 	list := getJSONList(GetConsoleSetting().Announcements)
+	// 系统维护页的「系统公告」是纯文本 Notice 选项，与控制台公告数组分属
+	// 两个入口；数组为空时把 Notice 合成一条公告，保证主页公告卡、
+	// 进台弹窗与消息中心公告页都能看到同一内容。
+	if len(list) == 0 {
+		common.OptionMapRWMutex.RLock()
+		notice := strings.TrimSpace(common.OptionMap["Notice"])
+		common.OptionMapRWMutex.RUnlock()
+		if notice != "" {
+			return []map[string]interface{}{
+				{"content": notice, "type": "default"},
+			}
+		}
+		return list
+	}
 	sort.SliceStable(list, func(i, j int) bool {
 		return getPublishTime(list[i]).After(getPublishTime(list[j]))
 	})

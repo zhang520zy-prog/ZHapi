@@ -165,3 +165,41 @@ func TestNormalizeAnnouncementsBackfillIdempotent(t *testing.T) {
 	assert.Equal(t, normalized, again)
 	assert.Equal(t, 3, nextID2)
 }
+
+func TestGetAnnouncementsNoticeFallback(t *testing.T) {
+	// ANN-1：「系统维护 → 系统公告」写的是纯文本 Notice 选项；公告数组
+	// 为空时主页公告卡/弹窗应回退显示该文本，数组有内容时以数组为准。
+	prev := consoleSetting.Announcements
+	t.Cleanup(func() {
+		consoleSetting.Announcements = prev
+		common.OptionMapRWMutex.Lock()
+		common.OptionMap = nil
+		common.OptionMapRWMutex.Unlock()
+	})
+
+	setNotice := func(v string) {
+		common.OptionMapRWMutex.Lock()
+		if common.OptionMap == nil {
+			common.OptionMap = map[string]string{}
+		}
+		common.OptionMap["Notice"] = v
+		common.OptionMapRWMutex.Unlock()
+	}
+
+	consoleSetting.Announcements = ""
+	setNotice("")
+	assert.Empty(t, GetAnnouncements(), "两者皆空时无公告")
+
+	setNotice("  系统维护通知：本周五 22:00 停机升级  ")
+	list := GetAnnouncements()
+	require.Len(t, list, 1, "数组为空时 Notice 文本应回退为一条公告")
+	assert.Equal(t, "系统维护通知：本周五 22:00 停机升级", list[0]["content"])
+	assert.Equal(t, "default", list[0]["type"])
+
+	consoleSetting.Announcements = annJSON(t, []map[string]interface{}{
+		{"content": "array-item", "publishDate": "2026-11-01T00:00:00Z"},
+	})
+	list = GetAnnouncements()
+	require.Len(t, list, 1)
+	assert.Equal(t, "array-item", list[0]["content"], "公告数组有内容时以数组为准")
+}
