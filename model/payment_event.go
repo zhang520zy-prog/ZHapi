@@ -80,6 +80,23 @@ func MigratePaymentEvents() error {
 	return DB.AutoMigrate(&PaymentEvent{}, &PaymentEventAction{}, &PaymentReceipt{})
 }
 
+func paymentEventKey(provider, eventID string) string {
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(provider+"\x00"+eventID)))
+}
+
+// PaymentEventExists 报告某通道事件是否已入库，供回调侧区分首达与重放，
+// 避免同一事件的重复通知。
+func PaymentEventExists(provider, eventID string) (bool, error) {
+	if provider == "" || eventID == "" {
+		return false, nil
+	}
+	var count int64
+	err := DB.Model(&PaymentEvent{}).
+		Where("event_key = ?", paymentEventKey(provider, eventID)).
+		Count(&count).Error
+	return count > 0, err
+}
+
 func RecordPaymentEvent(input PaymentEventInput) (*PaymentEvent, error) {
 	input.Currency = strings.ToUpper(input.Currency)
 	if input.PaidMinor > int64(common.MaxWalletQuota) {
@@ -106,7 +123,7 @@ func RecordPaymentEvent(input PaymentEventInput) (*PaymentEvent, error) {
 		return nil, err
 	}
 	now := common.GetTimestamp()
-	event := &PaymentEvent{PaymentEventInput: input, EventKey: fmt.Sprintf("%x", sha256.Sum256([]byte(input.Provider+"\x00"+input.EventID))), Fingerprint: fmt.Sprintf("%x", sha256.Sum256(encoded)), Status: "pending", NextAttemptAt: now, CreatedAt: now, UpdatedAt: now, Version: 1}
+	event := &PaymentEvent{PaymentEventInput: input, EventKey: paymentEventKey(input.Provider, input.EventID), Fingerprint: fmt.Sprintf("%x", sha256.Sum256(encoded)), Status: "pending", NextAttemptAt: now, CreatedAt: now, UpdatedAt: now, Version: 1}
 	if err := DB.Clauses(clause.OnConflict{DoNothing: true}).Create(event).Error; err != nil {
 		return nil, err
 	}
@@ -145,7 +162,7 @@ func recordPaymentAmountMismatch(provider, tradeNo string, paidMinor int64, curr
 	now := common.GetTimestamp()
 	event := &PaymentEvent{
 		PaymentEventInput: input,
-		EventKey:          fmt.Sprintf("%x", sha256.Sum256([]byte(input.Provider+"\x00"+input.EventID))),
+		EventKey:          paymentEventKey(input.Provider, input.EventID),
 		Fingerprint:       fmt.Sprintf("%x", sha256.Sum256(encoded)),
 		Status:            "needs_review",
 		CreatedAt:         now,

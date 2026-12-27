@@ -12,6 +12,7 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 
@@ -233,6 +234,11 @@ func StripeWebhook(c *gin.Context) {
 	if event.Type == stripe.EventTypeChargeDisputeCreated || event.Type == stripe.EventTypeChargeDisputeClosed {
 		chargeID, disputeID, disputeStatus = event.GetObjectValue("charge"), event.GetObjectValue("id"), event.GetObjectValue("status")
 	}
+	refundEvent := event.Type == stripe.EventTypeChargeRefunded || event.Type == stripe.EventTypeChargeDisputeCreated
+	knownBefore := false
+	if refundEvent {
+		knownBefore, _ = model.PaymentEventExists(model.PaymentProviderStripe, event.ID)
+	}
 	stored, err := model.RecordPaymentEvent(model.PaymentEventInput{
 		Provider: model.PaymentProviderStripe, EventID: event.ID, EventType: string(event.Type),
 		TradeNo: event.GetObjectValue("client_reference_id"), SessionID: event.GetObjectValue("id"),
@@ -247,12 +253,40 @@ func StripeWebhook(c *gin.Context) {
 		c.AbortWithStatus(http.StatusServiceUnavailable)
 		return
 	}
+	if refundEvent && !knownBefore {
+		// 退款/拒付属于需要管理员复核的重要事件：仅在首次入库时通知
+		// payment.review 管理员，webhook 重放不重复通知。
+		subject, content := refundNotificationText(stored)
+		go service.NotifyPaymentReviewAdmins(subject, content)
+	}
 	// ACK is safe only after evidence is durable. A failed fulfillment remains
 	// discoverable by the scheduled retry worker and the exception-order UI.
 	if err := processStoredPaymentEvent(stored.ID); err != nil {
 		logger.LogWarn(ctx, "Stripe event awaits fulfillment retry or financial review")
 	}
 	c.Status(http.StatusOK)
+}
+
+// refundNotificationText 组装退款/拒付事件的站内通知文案，金额为最小单位
+// 换算成主单位展示。
+func refundNotificationText(event *model.PaymentEvent) (string, string) {
+	formatMinor := func(minor int64) string {
+		return fmt.Sprintf("%.2f %s", float64(minor)/100, strings.ToUpper(event.Currency))
+	}
+	if event.EventType == string(stripe.EventTypeChargeDisputeCreated) {
+		subject := fmt.Sprintf("新的支付争议事件 #%d", event.ID)
+		content := fmt.Sprintf(
+			"Stripe 拒付/争议回调（争议号 %s，状态 %s，订单 %s，金额 %s），待复核。",
+			event.DisputeID, event.DisputeStatus, event.TradeNo, formatMinor(event.PaidMinor),
+		)
+		return subject, content
+	}
+	subject := fmt.Sprintf("新的退款事件 #%d", event.ID)
+	content := fmt.Sprintf(
+		"Stripe 退款回调（charge %s，退款 %s / 实收 %s），待复核。",
+		event.ChargeID, formatMinor(event.RefundedMinor), formatMinor(event.PaidMinor),
+	)
+	return subject, content
 }
 
 func processStoredPaymentEvent(id int) error {

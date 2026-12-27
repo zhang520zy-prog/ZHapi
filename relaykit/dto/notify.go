@@ -19,6 +19,7 @@ const (
 	NotifyTypeDistributorNewApplication  = "distributor_new_application"
 	NotifyTypeRiskEscalation             = "risk_escalation"
 	NotifyTypeInvoiceRequest             = "invoice_request"
+	NotifyTypePaymentRefund              = "payment_refund"
 )
 
 func NewNotify(t string, title string, content string, values []any) Notify {
