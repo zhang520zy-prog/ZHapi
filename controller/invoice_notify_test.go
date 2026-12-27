@@ -94,3 +94,54 @@ func TestInvoiceRequestNotifiesReviewAdmins(t *testing.T) {
 	db.Model(&model.UserNotification{}).Where("user_id = ?", alice.Id).Count(&other)
 	assert.Zero(t, other)
 }
+
+// TestInvoiceIssuedNotifiesUser 管理员出票后，申请用户收到站内通知，
+// 内容包含发票文件链接。
+func TestInvoiceIssuedNotifiesUser(t *testing.T) {
+	prevRedis := common.RedisEnabled
+	common.RedisEnabled = false
+	t.Cleanup(func() { common.RedisEnabled = prevRedis })
+
+	db, _ := newAuditTestDatabase(t, "sqlite", "")
+	oldDB, oldLogDB := model.DB, model.LOG_DB
+	model.DB, model.LOG_DB = db, db
+	t.Cleanup(func() { model.DB, model.LOG_DB = oldDB, oldLogDB })
+	require.NoError(t, db.AutoMigrate(
+		&model.User{}, &model.InvoiceRequest{}, &model.UserNotification{},
+		&model.CasbinRule{}, &model.AuthzRole{},
+	))
+	require.NoError(t, authz.Init(db))
+
+	admin := model.User{Username: "issue-admin", Role: common.RoleAdminUser, Status: common.UserStatusEnabled, AffCode: "issue-admin"}
+	alice := model.User{Username: "issue-alice", Role: common.RoleCommonUser, Status: common.UserStatusEnabled, AffCode: "issue-alice"}
+	require.NoError(t, db.Create(&admin).Error)
+	require.NoError(t, db.Create(&alice).Error)
+
+	invoice := model.InvoiceRequest{
+		UserId: alice.Id, Status: model.InvoiceStatusPending, Version: 1,
+		AmountCny: "500.00", Item: "软件服务费", InvoiceType: "normal",
+		BuyerName: "Acme", Email: "billing@acme.example",
+	}
+	require.NoError(t, db.Create(&invoice).Error)
+
+	router := gin.New()
+	router.Use(func(c *gin.Context) {
+		id, _ := strconv.Atoi(c.GetHeader("X-Test-User"))
+		c.Set("id", id)
+	})
+	router.POST("/admin/invoices/:id/review", AdminReviewInvoice)
+
+	body := `{"action":"issued","file_url":"https://files.example.com/inv-1.pdf","expected_version":1}`
+	req := httptest.NewRequest("POST", "/admin/invoices/"+strconv.Itoa(invoice.Id)+"/review", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Test-User", strconv.Itoa(admin.Id))
+	out := httptest.NewRecorder()
+	router.ServeHTTP(out, req)
+	require.Equal(t, 200, out.Code, out.Body.String())
+
+	var note model.UserNotification
+	require.NoError(t, db.Where(
+		"user_id = ? AND type = ?", alice.Id, dto.NotifyTypeInvoiceIssued,
+	).Take(&note).Error)
+	assert.Contains(t, note.Content, "inv-1.pdf")
+}

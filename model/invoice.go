@@ -449,6 +449,9 @@ func ReviewInvoiceRequest(id int, adminId int, action string, note string, fileU
 	}
 	invoice.Status = action
 	invoice.Version++
+	if action == InvoiceStatusIssued && trimmedUrl != "" {
+		invoice.FileUrl = trimmedUrl
+	}
 	return &invoice, nil
 }
 

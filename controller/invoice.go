@@ -13,6 +13,7 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/QuantumNous/new-api/setting/system_setting"
@@ -283,6 +284,12 @@ func AdminReviewInvoice(c *gin.Context) {
 	if input.Action == model.InvoiceStatusIssued {
 		var user model.User
 		if err := model.DB.Select("username").Where("id = ?", invoice.UserId).Take(&user).Error; err == nil {
+			subject := fmt.Sprintf("发票 #%d 已开具", invoice.Id)
+			content := fmt.Sprintf(
+				"您的开票申请 #%d（%s，¥%s）已开具，发票文件：%s",
+				invoice.Id, invoice.Item, invoice.AmountCny, invoice.FileUrl,
+			)
+			model.NotifyInSite(invoice.UserId, dto.NotifyTypeInvoiceIssued, subject, content)
 			go model.NotifyInvoiceIssued(invoice, user.Username)
 		}
 	}

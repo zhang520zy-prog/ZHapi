@@ -19,6 +19,7 @@ const (
 	NotifyTypeDistributorNewApplication  = "distributor_new_application"
 	NotifyTypeRiskEscalation             = "risk_escalation"
 	NotifyTypeInvoiceRequest             = "invoice_request"
+	NotifyTypeInvoiceIssued              = "invoice_issued"
 	NotifyTypePaymentRefund              = "payment_refund"
 )
 
