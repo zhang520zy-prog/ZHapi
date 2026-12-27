@@ -52,6 +52,7 @@ import { Route as AuthenticatedProfileIndexRouteImport } from './routes/_authent
 import { Route as AuthenticatedRedemptionCodesIndexRouteImport } from './routes/_authenticated/redemption-codes/index'
 import { Route as AuthenticatedReferralIndexRouteImport } from './routes/_authenticated/referral/index'
 import { Route as AuthenticatedReferralAdminRouteImport } from './routes/_authenticated/referral/admin'
+import { Route as AuthenticatedRefundAdminRouteImport } from './routes/_authenticated/refund/admin'
 import { Route as AuthenticatedRiskEventsIndexRouteImport } from './routes/_authenticated/risk-events/index'
 import { Route as AuthenticatedSecurityIndexRouteImport } from './routes/_authenticated/security/index'
 import { Route as AuthenticatedSubscriptionsIndexRouteImport } from './routes/_authenticated/subscriptions/index'
@@ -309,6 +310,12 @@ const AuthenticatedReferralAdminRoute =
     path: '/referral/admin',
     getParentRoute: () => AuthenticatedRouteRoute,
   } as any)
+const AuthenticatedRefundAdminRoute =
+  AuthenticatedRefundAdminRouteImport.update({
+    id: '/refund/admin',
+    path: '/refund/admin',
+    getParentRoute: () => AuthenticatedRouteRoute,
+  } as any)
 const AuthenticatedRiskEventsIndexRoute =
   AuthenticatedRiskEventsIndexRouteImport.update({
     id: '/risk-events/',
@@ -508,6 +515,7 @@ export interface FileRoutesByFullPath {
   '/invoice/admin': typeof AuthenticatedInvoiceAdminRoute
   '/models/$section': typeof AuthenticatedModelsSectionRoute
   '/referral/admin': typeof AuthenticatedReferralAdminRoute
+  '/refund/admin': typeof AuthenticatedRefundAdminRoute
   '/usage-logs/$section': typeof AuthenticatedUsageLogsSectionRoute
   '/usage-logs/audit': typeof AuthenticatedUsageLogsAuditRoute
   '/channels/': typeof AuthenticatedChannelsIndexRoute
@@ -578,6 +586,7 @@ export interface FileRoutesByTo {
   '/invoice/admin': typeof AuthenticatedInvoiceAdminRoute
   '/models/$section': typeof AuthenticatedModelsSectionRoute
   '/referral/admin': typeof AuthenticatedReferralAdminRoute
+  '/refund/admin': typeof AuthenticatedRefundAdminRoute
   '/usage-logs/$section': typeof AuthenticatedUsageLogsSectionRoute
   '/usage-logs/audit': typeof AuthenticatedUsageLogsAuditRoute
   '/channels': typeof AuthenticatedChannelsIndexRoute
@@ -652,6 +661,7 @@ export interface FileRoutesById {
   '/_authenticated/invoice/admin': typeof AuthenticatedInvoiceAdminRoute
   '/_authenticated/models/$section': typeof AuthenticatedModelsSectionRoute
   '/_authenticated/referral/admin': typeof AuthenticatedReferralAdminRoute
+  '/_authenticated/refund/admin': typeof AuthenticatedRefundAdminRoute
   '/_authenticated/usage-logs/$section': typeof AuthenticatedUsageLogsSectionRoute
   '/_authenticated/usage-logs/audit': typeof AuthenticatedUsageLogsAuditRoute
   '/_authenticated/channels/': typeof AuthenticatedChannelsIndexRoute
@@ -725,6 +735,7 @@ export interface FileRouteTypes {
     | '/invoice/admin'
     | '/models/$section'
     | '/referral/admin'
+    | '/refund/admin'
     | '/usage-logs/$section'
     | '/usage-logs/audit'
     | '/channels/'
@@ -795,6 +806,7 @@ export interface FileRouteTypes {
     | '/invoice/admin'
     | '/models/$section'
     | '/referral/admin'
+    | '/refund/admin'
     | '/usage-logs/$section'
     | '/usage-logs/audit'
     | '/channels'
@@ -868,6 +880,7 @@ export interface FileRouteTypes {
     | '/_authenticated/invoice/admin'
     | '/_authenticated/models/$section'
     | '/_authenticated/referral/admin'
+    | '/_authenticated/refund/admin'
     | '/_authenticated/usage-logs/$section'
     | '/_authenticated/usage-logs/audit'
     | '/_authenticated/channels/'
@@ -1232,6 +1245,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedReferralAdminRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
+    '/_authenticated/refund/admin': {
+      id: '/_authenticated/refund/admin'
+      path: '/refund/admin'
+      fullPath: '/refund/admin'
+      preLoaderRoute: typeof AuthenticatedRefundAdminRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
     '/_authenticated/risk-events/': {
       id: '/_authenticated/risk-events/'
       path: '/risk-events'
@@ -1529,6 +1549,7 @@ interface AuthenticatedRouteRouteChildren {
   AuthenticatedInvoiceAdminRoute: typeof AuthenticatedInvoiceAdminRoute
   AuthenticatedModelsSectionRoute: typeof AuthenticatedModelsSectionRoute
   AuthenticatedReferralAdminRoute: typeof AuthenticatedReferralAdminRoute
+  AuthenticatedRefundAdminRoute: typeof AuthenticatedRefundAdminRoute
   AuthenticatedUsageLogsSectionRoute: typeof AuthenticatedUsageLogsSectionRoute
   AuthenticatedUsageLogsAuditRoute: typeof AuthenticatedUsageLogsAuditRoute
   AuthenticatedChannelsIndexRoute: typeof AuthenticatedChannelsIndexRoute
@@ -1561,6 +1582,7 @@ const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
   AuthenticatedInvoiceAdminRoute: AuthenticatedInvoiceAdminRoute,
   AuthenticatedModelsSectionRoute: AuthenticatedModelsSectionRoute,
   AuthenticatedReferralAdminRoute: AuthenticatedReferralAdminRoute,
+  AuthenticatedRefundAdminRoute: AuthenticatedRefundAdminRoute,
   AuthenticatedUsageLogsSectionRoute: AuthenticatedUsageLogsSectionRoute,
   AuthenticatedUsageLogsAuditRoute: AuthenticatedUsageLogsAuditRoute,
   AuthenticatedChannelsIndexRoute: AuthenticatedChannelsIndexRoute,
