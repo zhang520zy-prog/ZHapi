@@ -159,6 +159,8 @@ func SetApiRouter(router *gin.Engine) {
 				selfRoute.GET("/invoices", controller.ListMyInvoices)
 				selfRoute.GET("/invoices/options", controller.GetInvoiceOptions)
 				selfRoute.POST("/invoices", middleware.UserCriticalRateLimit("invoice-apply"), controller.CreateInvoice)
+				selfRoute.GET("/refunds", controller.ListMyRefundRequests)
+				selfRoute.POST("/refunds", middleware.UserCriticalRateLimit("refund-apply"), controller.CreateRefundRequest)
 
 				selfRoute.GET("/notifications", controller.ListMyNotifications)
 				selfRoute.POST("/notifications/read", controller.ReadMyNotifications)
@@ -413,6 +415,9 @@ func SetApiRouter(router *gin.Engine) {
 		paymentEvents.GET("/:id", middleware.RequirePermission(authz.PaymentRead), controller.GetPaymentEventDetail)
 		paymentEvents.POST("/:id/retry", middleware.RequirePermission(authz.PaymentOperate), controller.RetryPaymentEvent)
 		paymentEvents.POST("/:id/review", middleware.RequirePermission(authz.PaymentReview), controller.ReviewPaymentFinancialEvent)
+		refundAdmin := apiRouter.Group("/refund/admin", middleware.DisableCache(), middleware.AdminAuth())
+		refundAdmin.GET("/requests", middleware.RequirePermission(authz.PaymentRead), controller.AdminListRefundRequests)
+		refundAdmin.POST("/requests/:id/review", middleware.RequirePermission(authz.PaymentReview), controller.AdminReviewRefundRequest)
 		logRoute.GET("/", middleware.AdminAuth(), controller.GetAllLogs)
 		logRoute.GET("/stat", middleware.AdminAuth(), controller.GetLogsStat)
 		logRoute.GET("/self/stat", middleware.UserAuth(), controller.GetLogsSelfStat)

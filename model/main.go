@@ -388,6 +388,7 @@ func migrateDB() error {
 		&DistributorWithdrawal{},
 		&CommissionCampaign{},
 		&InvoiceRequest{},
+		&RefundRequest{},
 		&InviteAttribution{},
 		&TermsAcknowledgement{},
 		&UserNotification{},

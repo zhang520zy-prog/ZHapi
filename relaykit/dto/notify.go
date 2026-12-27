@@ -21,6 +21,8 @@ const (
 	NotifyTypeInvoiceRequest             = "invoice_request"
 	NotifyTypeInvoiceIssued              = "invoice_issued"
 	NotifyTypePaymentRefund              = "payment_refund"
+	NotifyTypeRefundRequest              = "refund_request"
+	NotifyTypeRefundResult               = "refund_result"
 )
 
 func NewNotify(t string, title string, content string, values []any) Notify {

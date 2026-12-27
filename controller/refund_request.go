@@ -1,0 +1,122 @@
+package controller
+
+import (
+	"errors"
+	"fmt"
+	"net/http"
+	"strconv"
+
+	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/relaykit/dto"
+	"github.com/QuantumNous/new-api/service"
+	"github.com/gin-gonic/gin"
+)
+
+// CreateRefundRequest 用户对已成功充值单发起退款申请，退款理由必填。
+func CreateRefundRequest(c *gin.Context) {
+	var input struct {
+		TopUpId int    `json:"top_up_id"`
+		Reason  string `json:"reason"`
+	}
+	if err := common.DecodeJson(c.Request.Body, &input); err != nil || input.TopUpId <= 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "Invalid refund request"})
+		return
+	}
+	request, err := model.CreateRefundRequest(c.GetInt("id"), input.TopUpId, input.Reason)
+	if err != nil {
+		switch {
+		case errors.Is(err, model.ErrRefundReasonRequired):
+			c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "A refund reason is required (max 500 characters)"})
+		case errors.Is(err, model.ErrRefundDuplicate):
+			c.JSON(http.StatusConflict, gin.H{"success": false, "message": "A refund request for this order is already pending"})
+		case errors.Is(err, model.ErrRefundNotRefundable):
+			c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "This order is not refundable"})
+		default:
+			common.ApiError(c, err)
+		}
+		return
+	}
+	subject := fmt.Sprintf("新的退款申请 #%d", request.Id)
+	content := fmt.Sprintf(
+		"用户 #%d 对充值单 %s 发起退款申请（实付 %s %s，待审核）",
+		request.UserId, request.TradeNo, request.PaidMoney.StringFixed(2), request.Currency,
+	)
+	go service.NotifyPaymentReviewAdmins(subject, content)
+	common.ApiSuccess(c, request)
+}
+
+// ListMyRefundRequests 返回当前用户的退款申请列表（含状态）。
+func ListMyRefundRequests(c *gin.Context) {
+	rows, err := model.GetUserRefundRequests(c.GetInt("id"))
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	common.ApiSuccess(c, rows)
+}
+
+// AdminListRefundRequests 管理员分页列表，?status=pending|approved|rejected 可选。
+func AdminListRefundRequests(c *gin.Context) {
+	page := common.GetPageQuery(c)
+	rows, total, err := model.AdminListRefundRequests(c.Query("status"), page.GetStartIdx(), page.GetPageSize())
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	page.SetTotal(int(total))
+	page.SetItems(rows)
+	common.ApiSuccess(c, page)
+}
+
+// AdminReviewRefundRequest 审批退款申请：approve|reject。只标记状态，
+// 实际退款由运营在支付渠道人工完成；驳回必须填写备注。
+func AdminReviewRefundRequest(c *gin.Context) {
+	id, err := strconv.Atoi(c.Param("id"))
+	if err != nil || id <= 0 {
+		common.ApiErrorMsg(c, "Invalid refund request id")
+		return
+	}
+	var input struct {
+		Action          string `json:"action"`
+		Note            string `json:"note"`
+		ExpectedVersion int    `json:"expected_version"`
+	}
+	if err := common.DecodeJson(c.Request.Body, &input); err != nil || input.ExpectedVersion <= 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "Action, note and current record version are required"})
+		return
+	}
+	request, err := model.ReviewRefundRequest(id, c.GetInt("id"), input.Action, input.Note, input.ExpectedVersion)
+	if err != nil {
+		switch {
+		case errors.Is(err, model.ErrRefundNotFound):
+			c.JSON(http.StatusNotFound, gin.H{"success": false, "message": "Refund request not found"})
+		case errors.Is(err, model.ErrRefundVersion):
+			c.JSON(http.StatusConflict, gin.H{"success": false, "code": "VERSION_CONFLICT", "message": "Refund request changed, refresh and retry"})
+		case errors.Is(err, model.ErrRefundStatus):
+			c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "Refund request is not in a reviewable status"})
+		case errors.Is(err, model.ErrRefundReviewInput):
+			c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "A valid action is required; rejecting needs a note"})
+		default:
+			common.ApiError(c, err)
+		}
+		return
+	}
+	recordManageAudit(c, "payment.refund_review", map[string]any{"refund_request_id": id, "action": input.Action, "note": input.Note})
+	var subject, content string
+	if request.Status == model.RefundStatusApproved {
+		subject = fmt.Sprintf("退款申请 #%d 已通过", request.Id)
+		content = fmt.Sprintf(
+			"您对充值单 %s 的退款申请已通过审核，财务将按实付金额 %s %s 人工退款（优惠部分不予退还）。",
+			request.TradeNo, request.PaidMoney.StringFixed(2), request.Currency,
+		)
+	} else {
+		subject = fmt.Sprintf("退款申请 #%d 被驳回", request.Id)
+		content = fmt.Sprintf(
+			"您对充值单 %s 的退款申请被驳回。原因：%s",
+			request.TradeNo, request.ReviewNote,
+		)
+	}
+	model.NotifyInSite(request.UserId, dto.NotifyTypeRefundResult, subject, content)
+	common.ApiSuccess(c, request)
+}
