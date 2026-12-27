@@ -59,6 +59,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
+import type { ApiInfoClient } from '@/features/dashboard/types'
 import { getBgColorClass } from '@/lib/colors'
 import { handleServerError } from '@/lib/handle-server-error'
 
@@ -72,6 +73,7 @@ type ApiInfo = {
   route: string
   description: string
   color: string
+  clients?: string[]
 }
 
 type ApiInfoSectionProps = {
@@ -79,12 +81,15 @@ type ApiInfoSectionProps = {
   data: string
 }
 
+const API_INFO_CLIENTS = ['openai', 'claude', 'gemini'] as const
+
 const createApiInfoSchema = (t: (key: string) => string) =>
   z.object({
     url: z.string().url(t('Must be a valid URL')),
     route: z.string().min(1, t('Route is required')),
     description: z.string().min(1, t('Description is required')),
     color: z.string().min(1, t('Color is required')),
+    clients: z.array(z.enum(API_INFO_CLIENTS)),
   })
 
 type ApiInfoFormValues = z.infer<ReturnType<typeof createApiInfoSchema>>
@@ -147,6 +152,7 @@ export function ApiInfoSection({ enabled, data }: ApiInfoSectionProps) {
       route: '',
       description: '',
       color: 'blue',
+      clients: [],
     },
   })
 
@@ -170,6 +176,7 @@ export function ApiInfoSection({ enabled, data }: ApiInfoSectionProps) {
       route: '',
       description: '',
       color: 'blue',
+      clients: [],
     })
     setShowDialog(true)
   }
@@ -181,6 +188,9 @@ export function ApiInfoSection({ enabled, data }: ApiInfoSectionProps) {
       route: apiInfo.route,
       description: apiInfo.description,
       color: apiInfo.color,
+      clients: (apiInfo.clients ?? []).filter((c): c is ApiInfoClient =>
+        API_INFO_CLIENTS.includes(c as ApiInfoClient)
+      ),
     })
     setShowDialog(true)
   }
@@ -506,6 +516,40 @@ export function ApiInfoSection({ enabled, data }: ApiInfoSectionProps) {
                   </Select>
                   <FormDescription>
                     {t('Visual indicator color for the API card')}
+                  </FormDescription>
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
+            <FormField
+              control={form.control}
+              name='clients'
+              render={({ field }) => (
+                <FormItem>
+                  <FormLabel>{t('Client Tabs')}</FormLabel>
+                  <div className='flex flex-wrap gap-4'>
+                    {API_INFO_CLIENTS.map((client) => (
+                      <label
+                        key={client}
+                        className='flex items-center gap-2 text-sm'
+                      >
+                        <Checkbox
+                          checked={field.value.includes(client)}
+                          onCheckedChange={(checked) => {
+                            const next = checked
+                              ? [...field.value, client]
+                              : field.value.filter((c) => c !== client)
+                            field.onChange(next)
+                          }}
+                        />
+                        {client}
+                      </label>
+                    ))}
+                  </div>
+                  <FormDescription>
+                    {t(
+                      'Restrict this route to specific client tabs; leave all unchecked to show under every client'
+                    )}
                   </FormDescription>
                   <FormMessage />
                 </FormItem>

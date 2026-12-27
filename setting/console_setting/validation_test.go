@@ -203,3 +203,43 @@ func TestGetAnnouncementsNoticeFallback(t *testing.T) {
 	require.Len(t, list, 1)
 	assert.Equal(t, "array-item", list[0]["content"], "公告数组有内容时以数组为准")
 }
+
+func TestValidateApiInfoClients(t *testing.T) {
+	base := func() map[string]interface{} {
+		return map[string]interface{}{
+			"url":         "https://api.example.com/v1",
+			"route":       "主站线路",
+			"description": "推荐",
+			"color":       "blue",
+		}
+	}
+	tests := []struct {
+		name    string
+		clients any
+		wantErr string
+	}{
+		{name: "absent ok", clients: nil},
+		{name: "empty ok", clients: []any{}},
+		{name: "single ok", clients: []any{"openai"}},
+		{name: "all ok", clients: []any{"openai", "claude", "gemini"}},
+		{name: "non-array rejected", clients: "openai", wantErr: "必须是数组"},
+		{name: "unknown client rejected", clients: []any{"anthropic"}, wantErr: "客户端值不合法"},
+		{name: "non-string rejected", clients: []any{1}, wantErr: "客户端值不合法"},
+		{name: "duplicate rejected", clients: []any{"openai", "openai"}, wantErr: "客户端值重复"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			item := base()
+			if tc.clients != nil {
+				item["clients"] = tc.clients
+			}
+			err := validateApiInfo(annJSON(t, []map[string]interface{}{item}))
+			if tc.wantErr == "" {
+				assert.NoError(t, err)
+			} else {
+				require.Error(t, err)
+				assert.Contains(t, err.Error(), tc.wantErr)
+			}
+		})
+	}
+}

@@ -137,6 +137,40 @@ func validateApiInfo(apiInfoStr string) error {
 		if err := checkDangerousContent(route, i+1, "API信息"); err != nil {
 			return err
 		}
+
+		if clientsRaw, exists := apiInfo["clients"]; exists {
+			if err := validateApiInfoClients(clientsRaw, i+1); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+var validApiInfoClients = map[string]bool{
+	"openai": true,
+	"claude": true,
+	"gemini": true,
+}
+
+func validateApiInfoClients(clientsRaw any, index int) error {
+	clients, ok := clientsRaw.([]any)
+	if !ok {
+		return fmt.Errorf("第%d个API信息的客户端字段必须是数组", index)
+	}
+	if len(clients) > len(validApiInfoClients) {
+		return fmt.Errorf("第%d个API信息的客户端数量不能超过%d个", index, len(validApiInfoClients))
+	}
+	seen := make(map[string]bool, len(clients))
+	for _, client := range clients {
+		clientStr, ok := client.(string)
+		if !ok || !validApiInfoClients[clientStr] {
+			return fmt.Errorf("第%d个API信息的客户端值不合法", index)
+		}
+		if seen[clientStr] {
+			return fmt.Errorf("第%d个API信息的客户端值重复", index)
+		}
+		seen[clientStr] = true
 	}
 	return nil
 }

@@ -89,6 +89,17 @@ window.requestAnimationFrame = (callback: FrameRequestCallback) =>
   window.setTimeout(() => callback(performance.now()), 0)
 window.cancelAnimationFrame = (handle: number) => window.clearTimeout(handle)
 
+// jsdom does not implement the Web Animations API. Base UI's ScrollArea reads
+// getAnimations() while settling scroll state; an empty list keeps that
+// bookkeeping a no-op in tests.
+if (!Element.prototype.getAnimations) {
+  Object.defineProperty(Element.prototype, 'getAnimations', {
+    configurable: true,
+    writable: true,
+    value: () => [],
+  })
+}
+
 class ResizeObserverMock {
   observe(): void {}
   unobserve(): void {}

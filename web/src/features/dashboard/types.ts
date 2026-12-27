@@ -195,11 +195,14 @@ export interface DashboardFilters {
 // API Info Types
 // ============================================================================
 
+export type ApiInfoClient = 'openai' | 'claude' | 'gemini'
+
 export interface ApiInfoItem {
   url: string
   route: string
   description: string
   color: string
+  clients?: ApiInfoClient[]
 }
 
 export interface PingStatus {
