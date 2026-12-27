@@ -172,6 +172,7 @@ function mockApi(
       total: options.billingTotal ?? billingItems.length,
     },
     '/api/user/topup': { items: adminTopupItems, total: 1 },
+    '/api/user/refunds': [],
   }
   const getSpy = vi
     .spyOn(api, 'get')
@@ -429,7 +430,10 @@ it('renders invoice request statuses as translated badges', async () => {
   expect(screen.getAllByText('Rejected').length).toBeGreaterThanOrEqual(1)
   expect(screen.getAllByText('Processing').length).toBeGreaterThanOrEqual(1)
   // Status column shows translated labels, never the raw backend value.
-  const statusCells = [...document.querySelectorAll('tbody tr td:last-child')]
+  // (Actions is the last column; status sits one before it.)
+  const statusCells = [
+    ...document.querySelectorAll('tbody tr td:nth-last-child(2)'),
+  ]
   expect(statusCells.map((c) => c.textContent?.trim())).toEqual([
     'Issued',
     'Rejected',

@@ -54,6 +54,7 @@ export function useSidebarData(): SidebarData {
   const isAdmin = (user?.role ?? 0) >= ROLE.ADMIN
   const canReferralAdmin = isAdmin && hasPermission(user, 'referral', 'read')
   const canInvoiceAdmin = isAdmin && hasPermission(user, 'invoice', 'read')
+  const canRefundAdmin = isAdmin && hasPermission(user, 'payment', 'read')
 
   // Regular users only see their own risk events; the admin view of the
   // same page lives in the Admin group below.
@@ -181,6 +182,16 @@ export function useSidebarData(): SidebarData {
             icon: Wallet,
             requiredRole: ROLE.ADMIN,
           },
+          ...(canRefundAdmin
+            ? [
+                {
+                  title: t('Refund requests'),
+                  url: '/refund/admin' as const,
+                  icon: Wallet,
+                  requiredRole: ROLE.ADMIN,
+                },
+              ]
+            : []),
           { ...riskEventsItem, requiredRole: ROLE.ADMIN },
           {
             title: t('Audit Logs'),

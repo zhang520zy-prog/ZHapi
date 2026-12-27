@@ -30,7 +30,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { EmptyState } from '@/components/empty-state'
-import { StatusBadge } from '@/components/status-badge'
+import { StatusBadge, type StatusBadgeProps } from '@/components/status-badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -61,6 +61,9 @@ import {
   getPaymentMethodName,
 } from '../lib/billing'
 import type { BillingEntry } from '../types'
+import { listMyRefundRequests } from '@/features/refunds/api'
+import { RequestRefundDialog } from '@/features/refunds/components/request-dialog'
+import type { RefundRequest } from '@/features/refunds/types'
 import { AdminBillingView } from './admin-billing-view'
 
 // Same chip styling as the pricing filter bar (N2).
@@ -78,6 +81,24 @@ function entryDescription(
     return quotaText(entry.quota)
   }
   return entry.title || '—'
+}
+
+/** `topup:123` → 123；非充值类返回 0。 */
+function topUpIdOf(entry: BillingEntry): number {
+  return entry.kind === 'topup'
+    ? Number.parseInt(entry.id.split(':')[1] ?? '0')
+    : 0
+}
+
+const REFUND_STATUS_VARIANT: Record<string, StatusBadgeProps['variant']> = {
+  pending: 'warning',
+  approved: 'success',
+  rejected: 'danger',
+}
+const REFUND_STATUS_LABELS: Record<string, string> = {
+  pending: 'Refund pending',
+  approved: 'Refund approved',
+  rejected: 'Refund rejected',
 }
 
 export function BillingTab() {
@@ -170,6 +191,19 @@ function BillingSelfView() {
   const quotaText = (q: number) =>
     formatQuotaWithCurrency(q, { abbreviate: false })
 
+  const refundsQuery = useQuery({
+    queryKey: ['refunds', 'mine'],
+    queryFn: listMyRefundRequests,
+  })
+  const [refundTarget, setRefundTarget] = useState<BillingEntry | null>(null)
+  const refundByTopUp = useMemo(() => {
+    const m = new Map<number, RefundRequest>()
+    for (const r of refundsQuery.data ?? []) {
+      if (!m.has(r.top_up_id)) m.set(r.top_up_id, r)
+    }
+    return m
+  }, [refundsQuery.data])
+
   return (
     <div className='space-y-3'>
       {/* Kind chips */}
@@ -235,6 +269,15 @@ function BillingSelfView() {
         loading={query.isPending}
         hasFilters={hasFilters}
         quotaText={quotaText}
+        refundByTopUp={refundByTopUp}
+        onRequestRefund={setRefundTarget}
+      />
+      <RequestRefundDialog
+        entry={refundTarget}
+        onOpenChange={(open) => {
+          if (!open) setRefundTarget(null)
+        }}
+        onSubmitted={() => refundsQuery.refetch()}
       />
 
       {/* Pagination */}
@@ -282,9 +325,41 @@ function BillingSelfList(props: {
   loading: boolean
   hasFilters: boolean
   quotaText: (q: number) => string
+  refundByTopUp: Map<number, RefundRequest>
+  onRequestRefund: (entry: BillingEntry) => void
 }) {
   const { t } = useTranslation()
   const { copyToClipboard, copiedText } = useCopyToClipboard({ notify: false })
+
+  // 充值成功的订单可申请退款：已有申请显示其状态；被驳回允许重新发起。
+  const refundCell = (entry: BillingEntry) => {
+    if (entry.kind !== 'topup' || entry.status !== 'success') return null
+    const request = props.refundByTopUp.get(topUpIdOf(entry))
+    return (
+      <div className='flex items-center justify-end gap-2'>
+        {request ? (
+          <StatusBadge
+            label={t(
+              REFUND_STATUS_LABELS[request.status] ?? request.status
+            )}
+            variant={REFUND_STATUS_VARIANT[request.status] ?? 'neutral'}
+            size='sm'
+            copyable={false}
+          />
+        ) : null}
+        {!request || request.status === 'rejected' ? (
+          <Button
+            variant='ghost'
+            size='sm'
+            className='h-7 px-2 text-xs'
+            onClick={() => props.onRequestRefund(entry)}
+          >
+            {t('Refund')}
+          </Button>
+        ) : null}
+      </div>
+    )
+  }
 
   if (props.loading) {
     return (
@@ -336,6 +411,9 @@ function BillingSelfList(props: {
               </th>
               <th className='px-3 py-2.5 text-right font-medium'>
                 {t('Status')}
+              </th>
+              <th className='px-3 py-2.5 text-right font-medium'>
+                {t('Actions')}
               </th>
             </tr>
           </thead>
@@ -390,6 +468,7 @@ function BillingSelfList(props: {
                       copyable={false}
                     />
                   </td>
+                  <td className='px-3 py-2.5'>{refundCell(entry)}</td>
                 </tr>
               )
             })}
@@ -443,6 +522,7 @@ function BillingSelfList(props: {
                     <Copy className='h-3 w-3' />
                   )}
                 </Button>
+                {refundCell(entry)}
               </div>
             </div>
           )
