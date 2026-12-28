@@ -311,6 +311,12 @@ export function PublicHeader(props: PublicHeaderProps) {
                   announcements={notifications.announcements}
                   userNotifications={notifications.userNotifications}
                   loading={notifications.loading}
+                  incoming={notifications.incoming}
+                  onIncomingDismiss={notifications.dismissIncoming}
+                  onIncomingOpen={(id) => {
+                    notifications.dismissIncoming(id)
+                    notifications.openPopover('messages')
+                  }}
                 />
               )}
 

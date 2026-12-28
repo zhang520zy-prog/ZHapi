@@ -20,6 +20,7 @@ import type { TFunction } from 'i18next'
 import { Bell, Inbox, Megaphone } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
+import { NotificationToasts } from '@/components/notification-toasts'
 import { RichContent } from '@/components/rich-content'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -63,6 +64,9 @@ interface NotificationPopoverProps {
   announcements: AnnouncementItem[]
   userNotifications: UserNotificationItem[]
   loading: boolean
+  incoming?: UserNotificationItem[]
+  onIncomingDismiss?: (id: number) => void
+  onIncomingOpen?: (id: number) => void
   className?: string
 }
 
@@ -365,10 +369,14 @@ export function NotificationPopover({
   announcements,
   userNotifications,
   loading,
+  incoming,
+  onIncomingDismiss,
+  onIncomingOpen,
   className,
 }: NotificationPopoverProps) {
   const { t } = useTranslation()
   return (
+    <>
     <Popover open={open} onOpenChange={onOpenChange}>
       <PopoverTrigger
         render={
@@ -450,5 +458,13 @@ export function NotificationPopover({
         </div>
       </PopoverContent>
     </Popover>
+    {incoming && onIncomingDismiss && onIncomingOpen ? (
+      <NotificationToasts
+        items={incoming}
+        onDismiss={onIncomingDismiss}
+        onOpen={onIncomingOpen}
+      />
+    ) : null}
+    </>
   )
 }

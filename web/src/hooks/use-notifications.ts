@@ -17,19 +17,49 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useState, useMemo } from 'react'
+import { useState, useMemo, useEffect, useRef, useCallback } from 'react'
 
 import { useStatus } from '@/hooks/use-status'
 import {
   getNotice,
   getUserNotifications,
   markUserNotificationsRead,
+  type UserNotificationItem,
 } from '@/lib/api'
 import { requireServerSuccess } from '@/lib/server-error-message'
 import { useAuthStore } from '@/stores/auth-store'
 import { useNotificationStore } from '@/stores/notification-store'
 
 export type NotificationTab = 'notice' | 'announcements' | 'messages'
+
+/** How long a bottom-right incoming-message popup stays visible. */
+const INCOMING_POPUP_MS = 10_000
+/** Max popups re-surfaced on session start for still-unread messages. */
+const INCOMING_REMINDER_COUNT = 3
+/** Max simultaneous popups. */
+const INCOMING_POPUP_LIMIT = 5
+
+/**
+ * Compute which notifications should surface as popups for this fetch.
+ * `seenIds` tracks every notification id ever fetched this session; on the
+ * first fetch (`primed === false`) the newest unread items are re-surfaced as
+ * a reminder and all ids are marked seen.
+ */
+export function collectIncomingNotifications(
+  items: UserNotificationItem[],
+  seenIds: Set<number>,
+  primed: boolean
+): UserNotificationItem[] {
+  const fresh: UserNotificationItem[] = []
+  for (const item of items) {
+    if (item.read_at === 0 && !seenIds.has(item.id)) {
+      fresh.push(item)
+    }
+    seenIds.add(item.id)
+  }
+  if (!primed) return fresh.slice(0, INCOMING_REMINDER_COUNT)
+  return fresh
+}
 
 function hashString(input: string): string {
   let hash = 0
@@ -111,6 +141,65 @@ export function useNotifications() {
     [userNotificationData]
   )
   const userUnreadCount = userNotificationData?.unreadCount ?? 0
+
+  // Bottom-right popups for newly arrived (or still unread) messages.
+  const [incoming, setIncoming] = useState<UserNotificationItem[]>([])
+  const seenIdsRef = useRef(new Set<number>())
+  const primedRef = useRef(false)
+  const dismissTimersRef = useRef(new Map<number, number>())
+
+  const dismissIncoming = useCallback((id: number) => {
+    const timer = dismissTimersRef.current.get(id)
+    if (timer !== undefined) {
+      window.clearTimeout(timer)
+      dismissTimersRef.current.delete(id)
+    }
+    setIncoming((prev) => prev.filter((item) => item.id !== id))
+  }, [])
+
+  const scheduleDismiss = useCallback(
+    (ids: number[]) => {
+      for (const id of ids) {
+        if (dismissTimersRef.current.has(id)) continue
+        const timer = window.setTimeout(() => {
+          dismissTimersRef.current.delete(id)
+          setIncoming((prev) => prev.filter((item) => item.id !== id))
+        }, INCOMING_POPUP_MS)
+        dismissTimersRef.current.set(id, timer)
+      }
+    },
+    []
+  )
+
+  useEffect(() => {
+    const items = userNotificationData?.page.items
+    if (!items) return
+    const fresh = collectIncomingNotifications(
+      items,
+      seenIdsRef.current,
+      primedRef.current
+    )
+    primedRef.current = true
+    if (fresh.length === 0) return
+    setIncoming((prev) => {
+      const known = new Set(prev.map((item) => item.id))
+      const added = fresh.filter((item) => !known.has(item.id))
+      return [...prev, ...added].slice(-INCOMING_POPUP_LIMIT)
+    })
+    scheduleDismiss(fresh.map((item) => item.id))
+  }, [userNotificationData, scheduleDismiss])
+
+  // Reset tracking when the session ends so the next login re-primes.
+  useEffect(() => {
+    if (isAuthenticated) return
+    primedRef.current = false
+    seenIdsRef.current.clear()
+    for (const timer of dismissTimersRef.current.values()) {
+      window.clearTimeout(timer)
+    }
+    dismissTimersRef.current.clear()
+    setIncoming([])
+  }, [isAuthenticated])
 
   const markMessagesReadMutation = useMutation({
     mutationFn: (ids?: number[]) => markUserNotificationsRead(ids),
@@ -222,6 +311,10 @@ export function useNotifications() {
     unreadCount: unreadCounts.total,
     unreadNoticeCount: unreadCounts.notice,
     unreadAnnouncementsCount: unreadCounts.announcements,
+
+    // Bottom-right popups for incoming messages
+    incoming,
+    dismissIncoming,
 
     // Popover state
     popoverOpen,
