@@ -3,8 +3,10 @@ package controller
 import (
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -284,14 +286,146 @@ func AdminReviewInvoice(c *gin.Context) {
 	if input.Action == model.InvoiceStatusIssued {
 		var user model.User
 		if err := model.DB.Select("username").Where("id = ?", invoice.UserId).Take(&user).Error; err == nil {
+			downloadURL := ""
+			var attachments []common.EmailAttachment
+			if invoice.FileName != "" {
+				if pdf, err := service.ReadInvoiceFile(invoice.Id); err == nil {
+					attachments = []common.EmailAttachment{{
+						Name: invoice.FileName, ContentType: "application/pdf", Content: pdf,
+					}}
+				} else {
+					logger.LogError(c.Request.Context(), fmt.Sprintf("发票 #%d PDF 读取失败 file_name=%s error=%q", invoice.Id, invoice.FileName, err.Error()))
+				}
+				if u, err := service.BuildInvoiceFileURL(invoice.Id, invoice.UserId); err == nil {
+					downloadURL = u
+				} else {
+					logger.LogError(c.Request.Context(), fmt.Sprintf("发票 #%d 签名下载链接生成失败 error=%q", invoice.Id, err.Error()))
+				}
+			}
+			link := downloadURL
+			if link == "" {
+				link = invoice.FileUrl
+			}
 			subject := fmt.Sprintf("发票 #%d 已开具", invoice.Id)
 			content := fmt.Sprintf(
 				"您的开票申请 #%d（%s，¥%s）已开具，发票文件：%s",
-				invoice.Id, invoice.Item, invoice.AmountCny, invoice.FileUrl,
+				invoice.Id, invoice.Item, invoice.AmountCny, link,
 			)
 			model.NotifyInSite(invoice.UserId, dto.NotifyTypeInvoiceIssued, subject, content)
-			go model.NotifyInvoiceIssued(invoice, user.Username)
+			go model.NotifyInvoiceIssued(invoice, user.Username, downloadURL, attachments)
 		}
 	}
 	common.ApiSuccess(c, invoice)
+}
+
+// AdminUploadInvoiceFile 上传开票 PDF（multipart file 字段，≤10MB）。
+// 文件落盘到 InvoiceFileDir，库里只记原始文件名；出票时邮件带附件并发签名直链。
+func AdminUploadInvoiceFile(c *gin.Context) {
+	id, err := strconv.Atoi(c.Param("id"))
+	if err != nil || id <= 0 {
+		common.ApiErrorMsg(c, "Invalid invoice id")
+		return
+	}
+	var invoice model.InvoiceRequest
+	if err := model.DB.Where("id = ?", id).Take(&invoice).Error; err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"success": false, "message": "Invoice request not found"})
+		return
+	}
+	header, err := c.FormFile("file")
+	if err != nil || header == nil {
+		common.ApiErrorMsg(c, "file field is required")
+		return
+	}
+	if header.Size > 10<<20 {
+		common.ApiErrorMsg(c, "File exceeds the 10 MiB limit")
+		return
+	}
+	f, err := header.Open()
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	defer f.Close()
+	content, err := io.ReadAll(io.LimitReader(f, 10<<20+1))
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	if err := service.SaveInvoiceFile(id, header.Filename, content); err != nil {
+		switch {
+		case errors.Is(err, service.ErrInvoiceFileTooLarge):
+			common.ApiErrorMsg(c, "File exceeds the 10 MiB limit")
+		case errors.Is(err, service.ErrInvoiceFileNotPDF):
+			common.ApiErrorMsg(c, "Only PDF files are accepted")
+		default:
+			common.ApiError(c, err)
+		}
+		return
+	}
+	name := filepath.Base(header.Filename)
+	if len(name) > 200 {
+		name = name[len(name)-200:]
+	}
+	if err := model.SetInvoiceFile(id, name); err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	recordManageAudit(c, "invoice.file", map[string]any{"invoice_id": id, "file_name": name})
+	common.ApiSuccess(c, gin.H{"file_name": name})
+}
+
+// AdminDownloadInvoiceFile 管理员取回已上传的发票 PDF（审核页预览/下载）。
+func AdminDownloadInvoiceFile(c *gin.Context) {
+	id, err := strconv.Atoi(c.Param("id"))
+	if err != nil || id <= 0 {
+		common.ApiErrorMsg(c, "Invalid invoice id")
+		return
+	}
+	var invoice model.InvoiceRequest
+	if err := model.DB.Where("id = ?", id).Take(&invoice).Error; err != nil || invoice.FileName == "" {
+		c.JSON(http.StatusNotFound, gin.H{"success": false, "message": "Invoice file not found"})
+		return
+	}
+	content, err := service.ReadInvoiceFile(id)
+	if err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"success": false, "message": "Invoice file not found"})
+		return
+	}
+	c.Header("Content-Disposition", fmt.Sprintf("inline; filename*=UTF-8''%s", url.PathEscape(invoice.FileName)))
+	c.Data(http.StatusOK, "application/pdf", content)
+}
+
+// DownloadInvoiceFile 返回已上传的发票 PDF。两种访问方式：
+// 用户本人会话（TryUserAuth 注入的 id == invoice.UserId），或
+// 邮件里的 ?access= HMAC 签名链接（发票 #id 绑定其属主）。
+func DownloadInvoiceFile(c *gin.Context) {
+	id, err := strconv.Atoi(c.Param("id"))
+	if err != nil || id <= 0 {
+		common.ApiErrorMsg(c, "Invalid invoice id")
+		return
+	}
+	var invoice model.InvoiceRequest
+	if err := model.DB.Where("id = ?", id).Take(&invoice).Error; err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"success": false, "message": "Invoice not found"})
+		return
+	}
+	authorized := c.GetInt("id") == invoice.UserId && invoice.UserId > 0
+	if !authorized {
+		authorized = service.VerifyInvoiceFileAccess(c.Query(service.InvoiceFileAccessQueryParameter), id, invoice.UserId)
+	}
+	if !authorized {
+		c.JSON(http.StatusUnauthorized, gin.H{"success": false, "message": "Unauthorized"})
+		return
+	}
+	if invoice.FileName == "" {
+		c.JSON(http.StatusNotFound, gin.H{"success": false, "message": "No invoice file uploaded"})
+		return
+	}
+	content, err := service.ReadInvoiceFile(id)
+	if err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"success": false, "message": "Invoice file not found"})
+		return
+	}
+	c.Header("Content-Disposition", fmt.Sprintf("attachment; filename*=UTF-8''%s", url.PathEscape(invoice.FileName)))
+	c.Data(http.StatusOK, "application/pdf", content)
 }

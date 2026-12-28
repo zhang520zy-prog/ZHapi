@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"fmt"
 	"net/smtp"
+	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -75,25 +76,70 @@ func newSMTPClient(addr string) (*smtp.Client, error) {
 	return client, nil
 }
 
-func SendEmail(subject string, receiver string, content string) error {
+// EmailAttachment is a binary file attached to an outgoing email.
+type EmailAttachment struct {
+	Name        string
+	ContentType string
+	Content     []byte
+}
+
+// buildMailBody renders the RFC 5322 message. Attachments switch the body to
+// multipart/mixed; file names are RFC 2231-encoded for UTF-8 safety.
+func buildMailBody(subject string, receiver string, content string, attachments []EmailAttachment) ([]byte, error) {
 	if SMTPFrom == "" { // for compatibility
 		SMTPFrom = SMTPAccount
 	}
-	id, err2 := generateMessageID()
-	if err2 != nil {
-		return err2
+	id, err := generateMessageID()
+	if err != nil {
+		return nil, err
+	}
+	encodedSubject := fmt.Sprintf("=?UTF-8?B?%s?=", base64.StdEncoding.EncodeToString([]byte(subject)))
+	header := fmt.Sprintf("To: %s\r\n"+
+		"From: %s <%s>\r\n"+
+		"Subject: %s\r\n"+
+		"Date: %s\r\n"+
+		"Message-ID: %s\r\n"+
+		"MIME-Version: 1.0\r\n",
+		receiver, SystemName, SMTPFrom, encodedSubject, time.Now().Format(time.RFC1123Z), id)
+	if len(attachments) == 0 {
+		return []byte(header + "Content-Type: text/html; charset=UTF-8\r\n\r\n" + content + "\r\n"), nil
+	}
+	var b strings.Builder
+	boundary := fmt.Sprintf("=_%d_%s", time.Now().UnixNano(), GetRandomString(8))
+	b.WriteString(header)
+	fmt.Fprintf(&b, "Content-Type: multipart/mixed; boundary=\"%s\"\r\n\r\n", boundary)
+	fmt.Fprintf(&b, "--%s\r\nContent-Type: text/html; charset=UTF-8\r\n\r\n%s\r\n", boundary, content)
+	for _, att := range attachments {
+		ct := att.ContentType
+		if ct == "" {
+			ct = "application/octet-stream"
+		}
+		encodedName := fmt.Sprintf("UTF-8''%s", url.PathEscape(att.Name))
+		fmt.Fprintf(&b, "--%s\r\nContent-Type: %s\r\nContent-Transfer-Encoding: base64\r\n"+
+			"Content-Disposition: attachment; filename*=%s\r\n\r\n%s\r\n",
+			boundary, ct, encodedName, base64.StdEncoding.EncodeToString(att.Content))
+	}
+	fmt.Fprintf(&b, "--%s--\r\n", boundary)
+	return []byte(b.String()), nil
+}
+
+func SendEmail(subject string, receiver string, content string) error {
+	return SendEmailWithAttachments(subject, receiver, content, nil)
+}
+
+// SendEmailWithAttachments sends one HTML email with optional binary
+// attachments (e.g. issued invoice PDFs) through the configured SMTP server.
+func SendEmailWithAttachments(subject string, receiver string, content string, attachments []EmailAttachment) error {
+	if SMTPFrom == "" { // for compatibility
+		SMTPFrom = SMTPAccount
 	}
 	if SMTPServer == "" && SMTPAccount == "" {
 		return fmt.Errorf("SMTP 服务器未配置")
 	}
-	encodedSubject := fmt.Sprintf("=?UTF-8?B?%s?=", base64.StdEncoding.EncodeToString([]byte(subject)))
-	mail := []byte(fmt.Sprintf("To: %s\r\n"+
-		"From: %s <%s>\r\n"+
-		"Subject: %s\r\n"+
-		"Date: %s\r\n"+
-		"Message-ID: %s\r\n"+ // 添加 Message-ID 头
-		"Content-Type: text/html; charset=UTF-8\r\n\r\n%s\r\n",
-		receiver, SystemName, SMTPFrom, encodedSubject, time.Now().Format(time.RFC1123Z), id, content))
+	mail, err2 := buildMailBody(subject, receiver, content, attachments)
+	if err2 != nil {
+		return err2
+	}
 	auth := getSMTPAuth()
 	addr := fmt.Sprintf("%s:%d", SMTPServer, SMTPPort)
 	to := strings.Split(receiver, ";")

@@ -89,6 +89,8 @@ func SetApiRouter(router *gin.Engine) {
 			userRoute.POST("/epay/invoice_notify", anonymousRequestBodyLimit, controller.InvoiceEpayNotify)
 			userRoute.GET("/epay/invoice_notify", controller.InvoiceEpayNotify)
 			userRoute.GET("/groups", controller.GetUserGroups)
+			// 发票 PDF 下载：本人会话或邮件签名直链（?access=）均可访问
+			userRoute.GET("/invoices/:id/file", middleware.TryUserAuth(), controller.DownloadInvoiceFile)
 
 			selfRoute := userRoute.Group("/")
 			selfRoute.Use(middleware.DisableCache(), middleware.UserAuth())
@@ -387,6 +389,8 @@ func SetApiRouter(router *gin.Engine) {
 		invoiceAdmin := apiRouter.Group("/invoice/admin", middleware.DisableCache(), middleware.AdminAuth())
 		{
 			invoiceAdmin.GET("/invoices", middleware.RequirePermission(authz.InvoiceRead), controller.AdminListInvoices)
+			invoiceAdmin.GET("/invoices/:id/file", middleware.RequirePermission(authz.InvoiceRead), controller.AdminDownloadInvoiceFile)
+			invoiceAdmin.POST("/invoices/:id/file", middleware.RequirePermission(authz.InvoiceReview), controller.AdminUploadInvoiceFile)
 			invoiceAdmin.POST("/invoices/:id/review", middleware.RequirePermission(authz.InvoiceReview), controller.AdminReviewInvoice)
 		}
 		apiRouter.GET("/audit", middleware.DisableCache(), middleware.AdminAuth(), middleware.RequirePermission(authz.AuditRead), controller.GetAuditLogs)

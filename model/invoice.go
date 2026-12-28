@@ -58,6 +58,7 @@ type InvoiceRequest struct {
 	ReviewerId  int    `json:"reviewer_id"`
 	ReviewedAt  int64  `json:"reviewed_at" gorm:"type:bigint"`
 	FileUrl     string `json:"file_url" gorm:"type:varchar(512)"`
+	FileName    string `json:"file_name" gorm:"type:varchar(255)"`
 	Version     int    `json:"version" gorm:"default:1"`
 	CreatedAt   int64  `json:"created_at" gorm:"type:bigint;index:idx_invoice_user_time,priority:2"`
 	UpdatedAt   int64  `json:"updated_at" gorm:"type:bigint"`
@@ -455,14 +456,34 @@ func ReviewInvoiceRequest(id int, adminId int, action string, note string, fileU
 	return &invoice, nil
 }
 
+// SetInvoiceFile 记录服务端已落盘的发票文件名；不动乐观锁版本号，
+// 管理员先传文件再点出票不会触发版本冲突。
+func SetInvoiceFile(id int, fileName string) error {
+	return DB.Model(&InvoiceRequest{}).Where("id = ?", id).Updates(map[string]any{
+		"file_name":  fileName,
+		"updated_at": common.GetTimestamp(),
+	}).Error
+}
+
 // NotifyInvoiceIssued 开票完成后给接收邮箱发一封通知；失败只记日志，不回滚状态。
-func NotifyInvoiceIssued(invoice *InvoiceRequest, username string) {
+// 上传过 PDF 时邮件带附件并附签名直链；否则只给外部 file_url。
+func NotifyInvoiceIssued(invoice *InvoiceRequest, username string, downloadURL string, attachments []common.EmailAttachment) {
 	subject := fmt.Sprintf("Your invoice #%d has been issued", invoice.Id)
-	content := fmt.Sprintf(
-		"Hello %s,<br/><br/>Your invoice request #%d (%s, CNY %s) has been issued.<br/>File: %s<br/><br/>— %s",
-		username, invoice.Id, invoice.Item, invoice.AmountCny, invoice.FileUrl, common.SystemName,
-	)
-	if err := common.SendEmail(subject, invoice.Email, content); err != nil {
+	link := downloadURL
+	if link == "" {
+		link = invoice.FileUrl
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "Hello %s,<br/><br/>Your invoice request #%d (%s, CNY %s) has been issued.<br/>",
+		username, invoice.Id, invoice.Item, invoice.AmountCny)
+	if link != "" {
+		fmt.Fprintf(&b, "Download: <a href=\"%s\">%s</a><br/>", link, link)
+	}
+	if len(attachments) > 0 {
+		b.WriteString("The invoice PDF is attached to this email.<br/>")
+	}
+	fmt.Fprintf(&b, "<br/>— %s", common.SystemName)
+	if err := common.SendEmailWithAttachments(subject, invoice.Email, b.String(), attachments); err != nil {
 		common.SysError(fmt.Sprintf("failed to send invoice email to %s: %s", invoice.Email, err.Error()))
 	}
 }

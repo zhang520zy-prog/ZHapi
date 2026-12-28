@@ -7,6 +7,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/base64"
 	"encoding/pem"
 	"fmt"
 	"math/big"
@@ -538,6 +539,67 @@ func TestSendEmailUsesNTLMForMicrosoftAccountWhenServerOnlySupportsNTLM(t *testi
 		require.True(t, strings.HasPrefix(command, "AUTH NTLM "), "unexpected auth command: %s", command)
 	case <-time.After(2 * time.Second):
 		t.Fatal("timed out waiting for SMTP AUTH")
+	}
+}
+
+// TestBuildMailBodyAttachments 附件邮件切到 multipart/mixed：正文段保持
+// text/html，附件段带 base64 内容与 RFC2231 文件名；无附件时回退单段。
+func TestBuildMailBodyAttachments(t *testing.T) {
+	withSMTPSettings(t)
+	SMTPFrom = "sender@example.com"
+	SystemName = "New API"
+
+	pdf := []byte("%PDF-1.4 fake")
+	mail, err := buildMailBody("Invoice", "receiver@example.com", "<p>hi</p>", []EmailAttachment{{
+		Name: "发票 #1.pdf", ContentType: "application/pdf", Content: pdf,
+	}})
+	require.NoError(t, err)
+	text := string(mail)
+	require.Contains(t, text, "Content-Type: multipart/mixed; boundary=")
+	require.Contains(t, text, "Content-Type: text/html; charset=UTF-8")
+	require.Contains(t, text, "<p>hi</p>")
+	require.Contains(t, text, "Content-Type: application/pdf")
+	require.Contains(t, text, "Content-Disposition: attachment; filename*=UTF-8''")
+	require.Contains(t, text, base64.StdEncoding.EncodeToString(pdf))
+
+	plain, err := buildMailBody("Invoice", "receiver@example.com", "<p>hi</p>", nil)
+	require.NoError(t, err)
+	require.Contains(t, string(plain), "Content-Type: text/html; charset=UTF-8")
+	require.NotContains(t, string(plain), "multipart/mixed")
+}
+
+// TestSendEmailWithAttachmentsDeliversAttachment 走假 SMTP 服务器端到端验证
+// 附件确实出现在 DATA 报文里。
+func TestSendEmailWithAttachmentsDeliversAttachment(t *testing.T) {
+	server := newFakeSMTPServer(t)
+	defer server.close()
+	withSMTPSettings(t)
+
+	SMTPServer = server.host
+	SMTPPort = server.port
+	SMTPSSLEnabled = false
+	SMTPStartTLSEnabled = true
+	SMTPInsecureSkipVerify = true
+	SMTPForceAuthLogin = false
+	SMTPAccount = "sender@example.com"
+	SMTPFrom = "sender@example.com"
+	SMTPToken = "secret"
+	SystemName = "New API"
+
+	pdf := []byte("%PDF-1.4 attachment-bytes")
+	err := SendEmailWithAttachments("Invoice", "receiver@example.com", "<p>issued</p>", []EmailAttachment{{
+		Name: "inv-1.pdf", ContentType: "application/pdf", Content: pdf,
+	}})
+	require.NoError(t, err)
+
+	select {
+	case message := <-server.messages:
+		require.Contains(t, message, "multipart/mixed")
+		require.Contains(t, message, "<p>issued</p>")
+		require.Contains(t, message, "Content-Type: application/pdf")
+		require.Contains(t, message, base64.StdEncoding.EncodeToString(pdf))
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for SMTP DATA")
 	}
 }
 
