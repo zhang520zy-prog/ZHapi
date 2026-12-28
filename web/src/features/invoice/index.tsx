@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { ColumnDef } from '@tanstack/react-table'
 import { Banknote, FileCheck, FileText, Plus, Receipt } from 'lucide-react'
 import { useMemo, useState } from 'react'
@@ -35,8 +35,14 @@ import { isHttpUrl } from '@/lib/content-format'
 import { formatServerMoney } from '@/lib/currency'
 import dayjs from '@/lib/dayjs'
 import { formatFeeRateBps } from '@/lib/format'
+import { handleServerError } from '@/lib/handle-server-error'
 
-import { getInvoiceOptions, listMyInvoices, type InvoiceRequest } from './api'
+import {
+  downloadInvoiceFile,
+  getInvoiceOptions,
+  listMyInvoices,
+  type InvoiceRequest,
+} from './api'
 import { ApplyInvoiceDialog } from './components/apply-dialog'
 import { isZeroCny } from './lib/cny'
 import {
@@ -66,6 +72,21 @@ export function InvoicePage() {
         page_size: PAGE_SIZE,
         status: status || undefined,
       }),
+  })
+
+  const download = useMutation({
+    mutationFn: (inv: InvoiceRequest) => downloadInvoiceFile(inv.id),
+    onSuccess: (blob, inv) => {
+      const url = URL.createObjectURL(blob)
+      const link = document.createElement('a')
+      link.href = url
+      link.download = inv.file_name || `invoice-${inv.id}.pdf`
+      document.body.append(link)
+      link.click()
+      link.remove()
+      URL.revokeObjectURL(url)
+    },
+    onError: (e) => handleServerError(e, t('Download failed')),
   })
 
   const columns = useMemo<ColumnDef<InvoiceRequest>[]>(
@@ -122,6 +143,20 @@ export function InvoicePage() {
         header: t('Invoice file'),
         cell: ({ row }) => {
           const inv = row.original
+          if (inv.file_name) {
+            return (
+              <Button
+                type='button'
+                variant='link'
+                size='sm'
+                className='h-auto p-0'
+                disabled={download.isPending}
+                onClick={() => download.mutate(inv)}
+              >
+                {t('Download')}
+              </Button>
+            )
+          }
           if (inv.file_url) {
             if (!isHttpUrl(inv.file_url)) {
               return (
@@ -152,7 +187,7 @@ export function InvoicePage() {
         },
       },
     ],
-    [t]
+    [t, download]
   )
 
   const items = list.data?.items ?? []

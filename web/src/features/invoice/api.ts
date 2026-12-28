@@ -76,6 +76,8 @@ export interface InvoiceRequest {
   status: InvoiceStatus
   review_note: string
   file_url: string
+  /** Original name of the server-stored PDF; empty when none was uploaded. */
+  file_name: string
   version: number
   created_at: number
   updated_at: number
@@ -154,4 +156,24 @@ export async function adminReviewInvoice(
 ): Promise<InvoiceRequest> {
   const res = await api.post(`/api/invoice/admin/invoices/${id}/review`, input)
   return requireServerSuccess(res.data).data as InvoiceRequest
+}
+
+/** Upload the issued invoice PDF (multipart `file`, ≤10 MiB). */
+export async function adminUploadInvoiceFile(
+  id: number,
+  file: File
+): Promise<string> {
+  const form = new FormData()
+  form.append('file', file)
+  const res = await api.post(`/api/invoice/admin/invoices/${id}/file`, form)
+  const data = requireServerSuccess(res.data).data as { file_name?: string }
+  return data?.file_name ?? file.name
+}
+
+/** Download the uploaded invoice PDF as a blob (owner session). */
+export async function downloadInvoiceFile(id: number): Promise<Blob> {
+  const res = await api.get(`/api/user/invoices/${id}/file`, {
+    responseType: 'blob',
+  })
+  return res.data as Blob
 }

@@ -37,7 +37,7 @@ import dayjs from '@/lib/dayjs'
 import { formatFeeRateBps } from '@/lib/format'
 import { handleServerError } from '@/lib/handle-server-error'
 
-import { adminReviewInvoice, type InvoiceRequest } from '../api'
+import { adminReviewInvoice, adminUploadInvoiceFile, type InvoiceRequest } from '../api'
 import {
   INVOICE_STATUS_LABELS,
   INVOICE_STATUS_VARIANTS,
@@ -65,10 +65,14 @@ export function ReviewInvoiceDialog(props: ReviewInvoiceDialogProps) {
   const inv = props.invoice
   const [note, setNote] = useState('')
   const [fileUrl, setFileUrl] = useState('')
+  const [file, setFile] = useState<File | null>(null)
 
   const review = useMutation({
-    mutationFn: (action: 'processing' | 'issued' | 'rejected') => {
-      if (!inv) return Promise.reject(new Error('no invoice'))
+    mutationFn: async (action: 'processing' | 'issued' | 'rejected') => {
+      if (!inv) throw new Error('no invoice')
+      if (action === 'issued' && file) {
+        await adminUploadInvoiceFile(inv.id, file)
+      }
       return adminReviewInvoice(inv.id, {
         action,
         note: note || undefined,
@@ -94,6 +98,7 @@ export function ReviewInvoiceDialog(props: ReviewInvoiceDialogProps) {
         if (!open) {
           setNote('')
           setFileUrl('')
+          setFile(null)
         }
         props.onOpenChange(open)
       }}
@@ -150,6 +155,22 @@ export function ReviewInvoiceDialog(props: ReviewInvoiceDialogProps) {
         {reviewable ? (
           <div className='space-y-3 pt-2'>
             <div className='space-y-1.5'>
+              <Label htmlFor='invoice-review-upload'>
+                {t('Invoice PDF (upload for issuing)')}
+              </Label>
+              <Input
+                id='invoice-review-upload'
+                type='file'
+                accept='application/pdf'
+                onChange={(e) => setFile(e.target.files?.[0] ?? null)}
+              />
+              {inv.file_name ? (
+                <p className='text-muted-foreground text-xs'>
+                  {t('Uploaded file')}: {inv.file_name}
+                </p>
+              ) : null}
+            </div>
+            <div className='space-y-1.5'>
               <Label htmlFor='invoice-review-file'>
                 {t('File URL (for issuing)')}
               </Label>
@@ -159,6 +180,9 @@ export function ReviewInvoiceDialog(props: ReviewInvoiceDialogProps) {
                 value={fileUrl}
                 onChange={(e) => setFileUrl(e.target.value)}
               />
+              <p className='text-muted-foreground text-xs'>
+                {t('Use the PDF upload above or an external link; the PDF is attached to the notification email.')}
+              </p>
             </div>
             <div className='space-y-1.5'>
               <Label htmlFor='invoice-review-note'>
@@ -195,7 +219,7 @@ export function ReviewInvoiceDialog(props: ReviewInvoiceDialogProps) {
             <>
               <Button
                 type='button'
-                disabled={!fileUrl.trim() || review.isPending}
+                disabled={(!fileUrl.trim() && !file && !inv.file_name) || review.isPending}
                 onClick={() => review.mutate('issued')}
               >
                 {t('Issue')}
