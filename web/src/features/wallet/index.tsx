@@ -30,11 +30,12 @@ import { requireServerSuccess } from '@/lib/server-error-message'
 import { getPublicPlans } from '../subscriptions/api'
 import { BillingTab } from './components/billing-tab'
 import { RechargeTab } from './components/recharge-tab'
+import { RefundTab } from './components/refund-tab'
 import { SubscriptionTab } from './components/subscription-tab'
 import { useTopupInfo } from './hooks'
 import type { UserWalletData } from './types'
 
-const WALLET_TABS = ['topup', 'subscription', 'billing'] as const
+const WALLET_TABS = ['topup', 'subscription', 'billing', 'refund'] as const
 type WalletTab = (typeof WALLET_TABS)[number]
 
 export function Wallet() {
@@ -118,6 +119,7 @@ export function Wallet() {
               </TabsTrigger>
             )}
             <TabsTrigger value='billing'>{t('Billing History')}</TabsTrigger>
+            <TabsTrigger value='refund'>{t('Refund requests')}</TabsTrigger>
           </TabsList>
         </Tabs>
       </SectionPageLayout.Actions>
@@ -142,6 +144,7 @@ export function Wallet() {
           />
         )}
         {effectiveTab === 'billing' && <BillingTab />}
+        {effectiveTab === 'refund' && <RefundTab />}
       </SectionPageLayout.Content>
     </SectionPageLayout>
   )

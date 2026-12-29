@@ -22,7 +22,7 @@ import { z } from 'zod'
 import { Wallet } from '@/features/wallet'
 
 const walletSearchSchema = z.object({
-  tab: z.enum(['topup', 'subscription', 'billing']).optional(),
+  tab: z.enum(['topup', 'subscription', 'billing', 'refund']).optional(),
   /** Legacy deep link — the wallet redirects it to ?tab=billing. */
   show_history: z.boolean().optional(),
   /** Billing tab filters — only meaningful with ?tab=billing. */
