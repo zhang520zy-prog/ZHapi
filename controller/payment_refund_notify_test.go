@@ -34,7 +34,7 @@ func TestPaymentRefundNotifiesReviewAdmins(t *testing.T) {
 	require.NoError(t, db.Create(&reviewer).Error)
 	require.NoError(t, db.Create(&watcher).Error)
 
-	// payment.* 无管理员基线：显式授予 reviewer 复核权限，watcher 只读。
+	// 管理员基线含 payment.review；显式 deny 覆盖基线——watcher 只读。
 	require.NoError(t, authz.SetUserPermissions(reviewer.Id, authz.PermissionsMap{
 		authz.ResourcePayment: {"read": true, "review": true},
 	}))

@@ -159,7 +159,7 @@ func TestSetUserPermissionsStoresOnlyOverrides(t *testing.T) {
 		},
 		ResourceAudit:   {ActionRead: false},
 		ResourceRisk:    {"read": false, "review": false, "manage": false},
-		ResourcePayment: {"read": false, "operate": false, "review": false},
+		ResourcePayment: {"read": true, "operate": false, "review": true},
 		ResourceDistributor: {
 			"read":   true,
 			"review": true,
@@ -208,7 +208,7 @@ func TestSetUserPermissionsStoresOnlyOverrides(t *testing.T) {
 		},
 		ResourceAudit:   {ActionRead: false},
 		ResourceRisk:    {"read": false, "review": false, "manage": false},
-		ResourcePayment: {"read": false, "operate": false, "review": false},
+		ResourcePayment: {"read": true, "operate": false, "review": true},
 		ResourceDistributor: {
 			"read":   true,
 			"review": true,
@@ -353,6 +353,17 @@ func TestTaskPluginBindIsRootOnlyUntilGranted(t *testing.T) {
 	_, err = enforcer.RemovePolicy(RoleSubject(BuiltInRoleAdmin), ResourceTaskPlugin, ActionBind, EffectAllow)
 	require.NoError(t, err)
 	assert.False(t, Can(2, common.RoleAdminUser, TaskPluginBind))
+}
+
+func TestPaymentResourceDefaults(t *testing.T) {
+	db := newAuthzTestDB(t)
+	require.NoError(t, Init(db))
+
+	assert.True(t, Can(2, common.RoleAdminUser, PaymentRead))
+	assert.True(t, Can(2, common.RoleAdminUser, PaymentReview))
+	assert.False(t, Can(2, common.RoleAdminUser, PaymentOperate))
+	assert.True(t, Can(1, common.RoleRootUser, PaymentOperate))
+	assert.False(t, Can(3, common.RoleCommonUser, PaymentRead))
 }
 
 func TestInvoiceResourceDefaults(t *testing.T) {
