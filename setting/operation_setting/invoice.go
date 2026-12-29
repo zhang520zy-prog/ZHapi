@@ -43,9 +43,9 @@ type InvoiceTypeDef struct {
 
 func defaultInvoiceTypes() []InvoiceTypeDef {
 	return []InvoiceTypeDef{
-		{Key: InvoiceTypeNormalFast, Label: "Standard (same-day)", RateBps: InvoiceFeeRateFastBps},
-		{Key: InvoiceTypeNormal, Label: "Standard (1–3 business days)", RateBps: InvoiceFeeRateNormalBps},
-		{Key: InvoiceTypeVat, Label: "VAT special", RateBps: InvoiceFeeRateVatBps},
+		{Key: InvoiceTypeNormalFast, Label: "普通发票（当天出票）", RateBps: InvoiceFeeRateFastBps},
+		{Key: InvoiceTypeNormal, Label: "普通发票（1–3 个工作日）", RateBps: InvoiceFeeRateNormalBps},
+		{Key: InvoiceTypeVat, Label: "增值税专用发票", RateBps: InvoiceFeeRateVatBps},
 	}
 }
 

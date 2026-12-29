@@ -102,7 +102,14 @@ const bpsToPct = (bps: number): string => {
 }
 
 // 解析 InvoiceTypes 文本为编辑器行；文本为空时用内建三档与旧 bps 费率字段兜底。
-function parseTypeRows(props: InvoiceSettingsSectionProps): TypeRow[] {
+// 内建类型的标签仍是未改过的英文默认值时按界面语言本地化——管理员保存后
+// 中文标签写回配置，存量英文默认值随之迁移。
+function parseTypeRows(
+  props: InvoiceSettingsSectionProps,
+  t: (key: string) => string
+): TypeRow[] {
+  const localizeBuiltin = (key: string, label: string) =>
+    label === BUILTIN_TYPE_LABELS[key] ? t(label) : label
   const defaults: Record<string, number> = {
     normal_fast: props.defaultValues.InvoiceFeeRateFastBps,
     normal: props.defaultValues.InvoiceFeeRateNormalBps,
@@ -119,12 +126,13 @@ function parseTypeRows(props: InvoiceSettingsSectionProps): TypeRow[] {
     const rate = Number(rateRaw)
     if (!key || !label || !Number.isInteger(rate) || rate < 0) continue
     seen.add(key)
+    const builtin = (BUILTIN_TYPE_KEYS as readonly string[]).includes(key)
     rows.push({
       id: nextRowId(),
       key,
-      builtin: (BUILTIN_TYPE_KEYS as readonly string[]).includes(key),
+      builtin,
       enabled: true,
-      label,
+      label: builtin ? localizeBuiltin(key, label) : label,
       ratePct: bpsToPct(rate),
     })
   }
@@ -136,7 +144,7 @@ function parseTypeRows(props: InvoiceSettingsSectionProps): TypeRow[] {
           key,
           builtin: true,
           enabled: false,
-          label: BUILTIN_TYPE_LABELS[key],
+          label: t(BUILTIN_TYPE_LABELS[key]),
           ratePct: bpsToPct(defaults[key]),
         })
       }
@@ -148,7 +156,7 @@ function parseTypeRows(props: InvoiceSettingsSectionProps): TypeRow[] {
     key,
     builtin: true,
     enabled: true,
-    label: BUILTIN_TYPE_LABELS[key],
+    label: t(BUILTIN_TYPE_LABELS[key]),
     ratePct: bpsToPct(defaults[key]),
   }))
 }
@@ -156,7 +164,7 @@ function parseTypeRows(props: InvoiceSettingsSectionProps): TypeRow[] {
 export function InvoiceSettingsSection(props: InvoiceSettingsSectionProps) {
   const { t } = useTranslation()
   const updateOption = useUpdateOption()
-  const [types, setTypes] = useState<TypeRow[]>(() => parseTypeRows(props))
+  const [types, setTypes] = useState<TypeRow[]>(() => parseTypeRows(props, t))
   const [typeError, setTypeError] = useState('')
 
   const form = useForm({
