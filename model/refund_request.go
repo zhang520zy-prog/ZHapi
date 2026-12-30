@@ -25,20 +25,22 @@ const (
 )
 
 const refundReasonMaxRunes = 500
+const refundPayoutMaxRunes = 500
 
 var (
-	ErrRefundReasonRequired  = errors.New("refund reason is required")
-	ErrRefundNotRefundable   = errors.New("top up is not refundable")
-	ErrRefundDuplicate       = errors.New("a refund request for this top up is already pending")
-	ErrRefundNotFound        = errors.New("refund request not found")
-	ErrRefundStatus          = errors.New("refund request is not in a reviewable status")
-	ErrRefundVersion         = errors.New("refund request version conflict")
-	ErrRefundReviewInput     = errors.New("invalid refund review input")
-	ErrRefundNoBalance       = errors.New("no refundable balance")
-	ErrRefundAmountInvalid   = errors.New("invalid refund amount")
-	ErrRefundExceedsBalance  = errors.New("refund amount exceeds refundable balance")
+	ErrRefundReasonRequired    = errors.New("refund reason is required")
+	ErrRefundNotRefundable     = errors.New("top up is not refundable")
+	ErrRefundDuplicate         = errors.New("a refund request for this top up is already pending")
+	ErrRefundNotFound          = errors.New("refund request not found")
+	ErrRefundStatus            = errors.New("refund request is not in a reviewable status")
+	ErrRefundVersion           = errors.New("refund request version conflict")
+	ErrRefundReviewInput       = errors.New("invalid refund review input")
+	ErrRefundNoBalance         = errors.New("no refundable balance")
+	ErrRefundAmountInvalid     = errors.New("invalid refund amount")
+	ErrRefundExceedsBalance    = errors.New("refund amount exceeds refundable balance")
 	ErrRefundInsufficientQuota = errors.New("user balance no longer covers the requested amount")
 	ErrRefundChannelRefunded   = errors.New("a channel refund was already applied to this order")
+	ErrRefundPayoutInvalid     = errors.New("invalid refund payout info")
 )
 
 type RefundRequest struct {
@@ -68,6 +70,10 @@ type RefundRequest struct {
 	// ApplyQuota 申请时用户额度快照；ReversedQuota 审批通过时已冲正的额度。
 	ApplyQuota    int `json:"apply_quota"`
 	ReversedQuota int `json:"reversed_quota" gorm:"default:0"`
+	// PayoutInfo 用户填写的退款账户信息（渠道无法原路退时人工转账用）；
+	// QrImage 收款码图片文件名（service 层随机命名，绑定上传者）。
+	PayoutInfo string `json:"payout_info" gorm:"type:varchar(512);not null;default:''"`
+	QrImage    string `json:"qr_image" gorm:"type:varchar(255);not null;default:''"`
 
 	Version   int   `json:"version" gorm:"default:1"`
 	CreatedAt int64 `json:"created_at" gorm:"type:bigint"`
@@ -217,10 +223,16 @@ func GetRefundQuote(userId int, topUpId int) (*RefundQuote, error) {
 
 // CreateRefundRequest 校验并创建退款申请；同一订单仅允许一条待处理申请。
 // requestMoney 必须为正数（最多两位小数）且不超过当前可退上限。
-func CreateRefundRequest(userId int, topUpId int, reason string, requestMoney decimal.Decimal) (*RefundRequest, error) {
+// payoutInfo/qrImage 为可选的线下退款账户信息与收款码文件名（调用方负责
+// 校验文件名归属与存在性）。
+func CreateRefundRequest(userId int, topUpId int, reason string, requestMoney decimal.Decimal, payoutInfo string, qrImage string) (*RefundRequest, error) {
 	reason = strings.TrimSpace(reason)
 	if reason == "" || utf8.RuneCountInString(reason) > refundReasonMaxRunes {
 		return nil, ErrRefundReasonRequired
+	}
+	payoutInfo = strings.TrimSpace(payoutInfo)
+	if utf8.RuneCountInString(payoutInfo) > refundPayoutMaxRunes {
+		return nil, ErrRefundPayoutInvalid
 	}
 	ctx, err := loadRefundableContext(DB, userId, topUpId)
 	if err != nil {
@@ -252,6 +264,8 @@ func CreateRefundRequest(userId int, topUpId int, reason string, requestMoney de
 		CreditedQuota:   creditedQuota,
 		Currency:        ctx.topUp.Currency,
 		ApplyQuota:      ctx.userQuota,
+		PayoutInfo:      payoutInfo,
+		QrImage:         qrImage,
 	}
 	err = DB.Transaction(func(tx *gorm.DB) error {
 		var existing int64
@@ -383,6 +397,7 @@ func ReviewRefundRequest(id int, reviewerId int, action string, note string, exp
 //     按累计值重算时不会重复扣减；渠道已退过款的订单直接拒绝审批，
 //     防止审批扣减与 webhook 冲正叠加成双扣
 //   - 分销佣金按累计口径幂等冲回（含此前 webhook 已冲的部分）
+//
 // 老申请没有 request_money 快照时按实付全退处理。
 func reverseQuotaForRequestTx(tx *gorm.DB, request *RefundRequest) (int, error) {
 	requestMoney := request.RequestMoney

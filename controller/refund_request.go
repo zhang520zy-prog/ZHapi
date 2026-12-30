@@ -3,6 +3,7 @@ package controller
 import (
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"strconv"
 	"strings"
@@ -34,13 +35,105 @@ func GetRefundQuote(c *gin.Context) {
 	common.ApiSuccess(c, quote)
 }
 
+// UploadRefundQr 上传退款收款码图片（multipart 'file'，≤5MB，PNG/JPEG/WebP/GIF
+// 魔数校验），返回供申请单引用的随机文件名——文件名前缀绑定上传者。
+func UploadRefundQr(c *gin.Context) {
+	header, err := c.FormFile("file")
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "An image file is required"})
+		return
+	}
+	file, err := header.Open()
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	defer file.Close()
+	content, err := io.ReadAll(io.LimitReader(file, 6<<20))
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	name, err := service.SaveRefundQrFile(c.GetInt("id"), content)
+	if err != nil {
+		switch {
+		case errors.Is(err, service.ErrRefundQrTooLarge):
+			c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "Image must be under 5 MB"})
+		case errors.Is(err, service.ErrRefundQrNotImage):
+			c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "File must be a PNG, JPEG, WebP or GIF image"})
+		default:
+			common.ApiError(c, err)
+		}
+		return
+	}
+	common.ApiSuccess(c, gin.H{"file": name})
+}
+
+// serveRefundQr 读取申请单的收款码并直接输出图片（审核界面内联显示）。
+func serveRefundQr(c *gin.Context, request *model.RefundRequest) {
+	content, mime, err := service.ReadRefundQrFile(request.QrImage)
+	if err != nil {
+		switch {
+		case errors.Is(err, service.ErrRefundQrMissing):
+			c.JSON(http.StatusNotFound, gin.H{"success": false, "message": "QR image not found"})
+		case errors.Is(err, service.ErrRefundQrNameInvalid):
+			c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "Invalid QR image"})
+		default:
+			common.ApiError(c, err)
+		}
+		return
+	}
+	c.Data(http.StatusOK, mime, content)
+}
+
+// GetRefundQrImage 属主查看自己申请单上的收款码。
+func GetRefundQrImage(c *gin.Context) {
+	id, err := strconv.Atoi(c.Param("id"))
+	if err != nil || id <= 0 {
+		common.ApiErrorMsg(c, "Invalid refund request id")
+		return
+	}
+	var request model.RefundRequest
+	if err := model.DB.Where("id = ? AND user_id = ?", id, c.GetInt("id")).Take(&request).Error; err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"success": false, "message": "Refund request not found"})
+		return
+	}
+	if request.QrImage == "" {
+		c.JSON(http.StatusNotFound, gin.H{"success": false, "message": "No QR image on this request"})
+		return
+	}
+	serveRefundQr(c, &request)
+}
+
+// AdminGetRefundQrImage 管理员审核时直接查看用户上传的收款码。
+func AdminGetRefundQrImage(c *gin.Context) {
+	id, err := strconv.Atoi(c.Param("id"))
+	if err != nil || id <= 0 {
+		common.ApiErrorMsg(c, "Invalid refund request id")
+		return
+	}
+	var request model.RefundRequest
+	if err := model.DB.Take(&request, id).Error; err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"success": false, "message": "Refund request not found"})
+		return
+	}
+	if request.QrImage == "" {
+		c.JSON(http.StatusNotFound, gin.H{"success": false, "message": "No QR image on this request"})
+		return
+	}
+	serveRefundQr(c, &request)
+}
+
 // CreateRefundRequest 用户对已成功充值单发起退款申请：理由必填，金额必须为
 // 正数（两位小数）且不超过按当前余额折算的可退上限（优惠部分不可退）。
+// payout_info/qr_file 为可选的线下退款账户信息与收款码文件名。
 func CreateRefundRequest(c *gin.Context) {
 	var input struct {
-		TopUpId int    `json:"top_up_id"`
-		Reason  string `json:"reason"`
-		Amount  string `json:"amount"`
+		TopUpId    int    `json:"top_up_id"`
+		Reason     string `json:"reason"`
+		Amount     string `json:"amount"`
+		PayoutInfo string `json:"payout_info"`
+		QrFile     string `json:"qr_file"`
 	}
 	if err := common.DecodeJson(c.Request.Body, &input); err != nil || input.TopUpId <= 0 {
 		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "Invalid refund request"})
@@ -51,7 +144,20 @@ func CreateRefundRequest(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "A valid refund amount is required"})
 		return
 	}
-	request, err := model.CreateRefundRequest(c.GetInt("id"), input.TopUpId, input.Reason, amount)
+	// 收款码文件名必须是本用户上传产物（前缀绑定 + 盘符存在性）
+	userId := c.GetInt("id")
+	qrFile := strings.TrimSpace(input.QrFile)
+	if qrFile != "" {
+		if !service.ValidateRefundQrName(qrFile, userId) {
+			c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "Invalid QR file reference"})
+			return
+		}
+		if _, _, err := service.ReadRefundQrFile(qrFile); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "QR file not found, please upload again"})
+			return
+		}
+	}
+	request, err := model.CreateRefundRequest(userId, input.TopUpId, input.Reason, amount, input.PayoutInfo, qrFile)
 	if err != nil {
 		switch {
 		case errors.Is(err, model.ErrRefundReasonRequired):
@@ -62,6 +168,8 @@ func CreateRefundRequest(c *gin.Context) {
 			c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "This order is not refundable"})
 		case errors.Is(err, model.ErrRefundNoBalance):
 			c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "No refundable balance on this order"})
+		case errors.Is(err, model.ErrRefundPayoutInvalid):
+			c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "Invalid refund account info (max 500 characters)"})
 		case errors.Is(err, model.ErrRefundAmountInvalid):
 			c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "A valid refund amount is required"})
 		case errors.Is(err, model.ErrRefundExceedsBalance):

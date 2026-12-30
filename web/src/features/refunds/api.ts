@@ -40,6 +40,23 @@ export async function getRefundQuote(topUpId: number): Promise<RefundQuote> {
   return requireServerSuccess(res.data).data as RefundQuote
 }
 
+export async function uploadRefundQr(file: File): Promise<string> {
+  const form = new FormData()
+  form.append('file', file)
+  const res = await api.post('/api/user/refunds/qr', form)
+  const data = requireServerSuccess(res.data).data as { file?: string }
+  return data?.file ?? ''
+}
+
+/** 审核/自查时加载收款码图片为可展示 URL（调用方负责 revokeObjectURL）。 */
+export async function fetchRefundQrUrl(requestId: number, admin: boolean): Promise<string> {
+  const path = admin
+    ? `/api/refund/admin/requests/${requestId}/qr`
+    : `/api/user/refunds/${requestId}/qr`
+  const res = await api.get(path, { responseType: 'blob' })
+  return URL.createObjectURL(res.data as Blob)
+}
+
 export async function listMyRefundRequests(): Promise<RefundRequest[]> {
   const res = await api.get('/api/user/refunds')
   const data = requireServerSuccess(res.data).data

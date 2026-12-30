@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useMutation } from '@tanstack/react-query'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
@@ -36,7 +36,7 @@ import { formatQuotaWithCurrency, formatServerMoney } from '@/lib/currency'
 import dayjs from '@/lib/dayjs'
 import { handleServerError } from '@/lib/handle-server-error'
 
-import { adminReviewRefundRequest } from '../api'
+import { adminReviewRefundRequest, fetchRefundQrUrl } from '../api'
 import { REFUND_STATUS_LABELS, REFUND_STATUS_VARIANTS } from '../lib/labels'
 import type { RefundRequest } from '../types'
 
@@ -52,6 +52,49 @@ function DetailRow(props: { label: string; value: React.ReactNode }) {
       <span className='text-muted-foreground'>{props.label}</span>
       <span className='break-all'>{props.value}</span>
     </div>
+  )
+}
+
+// 审核界面内联收款码：经接口拉取 blob 转为 object URL，卸载/换单时释放。
+function RefundQrImage(props: { requestId: number }) {
+  const { t } = useTranslation()
+  const [url, setUrl] = useState('')
+  const [failed, setFailed] = useState(false)
+  useEffect(() => {
+    let objectUrl = ''
+    let dead = false
+    fetchRefundQrUrl(props.requestId, true)
+      .then((u) => {
+        if (dead) {
+          URL.revokeObjectURL(u)
+          return
+        }
+        objectUrl = u
+        setUrl(u)
+      })
+      .catch(() => {
+        if (!dead) setFailed(true)
+      })
+    return () => {
+      dead = true
+      setUrl('')
+      if (objectUrl) URL.revokeObjectURL(objectUrl)
+    }
+  }, [props.requestId])
+  if (failed) {
+    return <span className='text-muted-foreground text-xs'>{t('QR image unavailable')}</span>
+  }
+  if (!url) {
+    return <span className='text-muted-foreground text-xs'>…</span>
+  }
+  return (
+    <a href={url} target='_blank' rel='noreferrer'>
+      <img
+        src={url}
+        alt={t('Payment QR code')}
+        className='max-h-48 rounded-md border'
+      />
+    </a>
   )
 }
 
@@ -185,6 +228,18 @@ export function ReviewRefundDialog(props: ReviewRefundDialogProps) {
             />
           ) : null}
           <DetailRow label={t('Refund reason')} value={req.reason} />
+          {req.payout_info ? (
+            <DetailRow
+              label={t('Refund account info')}
+              value={<span className='font-mono'>{req.payout_info}</span>}
+            />
+          ) : null}
+          {req.qr_image ? (
+            <DetailRow
+              label={t('Payment QR code')}
+              value={<RefundQrImage requestId={req.id} />}
+            />
+          ) : null}
           <DetailRow
             label={t('Applied')}
             value={dayjs.unix(req.created_at).format('YYYY-MM-DD HH:mm')}

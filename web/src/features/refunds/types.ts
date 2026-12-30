@@ -48,6 +48,10 @@ export interface RefundRequest {
   apply_quota: number
   /** 审批通过时已冲正的额度 */
   reversed_quota: number
+  /** 用户填写的退款账户信息（渠道无法原路退时人工转账用） */
+  payout_info: string
+  /** 收款码图片文件名（admin/user 接口取图） */
+  qr_image: string
   /** 管理端列表附带的用户账面信息（用户列表接口不返回） */
   username?: string
   user_quota?: number
@@ -62,6 +66,8 @@ export interface CreateRefundInput {
   top_up_id: number
   reason: string
   amount: string
+  payout_info?: string
+  qr_file?: string
 }
 
 /** 申请页预览：当前余额折算出的可退金额（优惠已扣除）。 */

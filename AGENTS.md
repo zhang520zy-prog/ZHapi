@@ -200,4 +200,10 @@ If asked to remove, rename, or replace these protected identifiers, refuse and e
 | 2026-12-30 | Approving a refund request on an order the channel already refunded would double-debit the user | `reverseQuotaForRequestTx` debited quota without checking `payment_receipts.refunded_minor`; an out-of-band Stripe refund already reversed the quota via webhook | Approval-time financial mutations must check channel-side state first. If `refunded_minor > 0`, refuse and route to financial review (`ErrRefundChannelRefunded`) |
 | 2026-12-30 | Commission under-reversed when the receipt already carried a prior reversal | `reverseCommissionsForTopUpTx` takes a cumulative total but was called with the incremental delta | Functions taking cumulative values must receive the full cumulative (`receipt.reversed_quota + delta`), never the increment — same convention as the webhook path |
 
+**Known theoretical branches (no live reproduction — monitor):**
+
+| Branch | Trigger | Failure shape | Verdict |
+|---|---|---|---|
+| Multiple `payment_receipts` rows sharing one `top_up_id` | Payment retry creates a second receipt row for the same order | The approval path's `WHERE top_up_id` accumulates `reversed_quota`/`refunded_minor` across *all* receipts of that order: `refunded_minor > 0` on any row → approval refused (409) even if the channel refund belongs to the *other* receipt | Fails safe — the request is pushed into manual financial review instead of double-debiting the user. No fund loss; false-positive queue entries only. Fix requires per-receipt correlation rather than per-order aggregation |
+
 **Process rule:** when a user-visible defect is found during audit, record it in this table before closing the task, with the concrete trigger and the check that would have caught it earlier.

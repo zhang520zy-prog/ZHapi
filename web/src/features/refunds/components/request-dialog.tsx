@@ -36,7 +36,7 @@ import { formatServerMoney } from '@/lib/currency'
 import { handleServerError } from '@/lib/handle-server-error'
 
 import type { BillingEntry } from '@/features/wallet/types'
-import { createRefundRequest, getRefundQuote } from '../api'
+import { createRefundRequest, getRefundQuote, uploadRefundQr } from '../api'
 
 interface RequestRefundDialogProps {
   entry: BillingEntry | null
@@ -54,7 +54,16 @@ export function RequestRefundDialog(props: RequestRefundDialogProps) {
   const entry = props.entry
   const [reason, setReason] = useState('')
   const [amount, setAmount] = useState('')
+  const [payout, setPayout] = useState('')
+  const [qrFile, setQrFile] = useState<File | null>(null)
+  const [qrPreview, setQrPreview] = useState('')
   const topUpId = entry ? topUpIdOf(entry) : 0
+
+  const pickQr = (file: File | null) => {
+    if (qrPreview) URL.revokeObjectURL(qrPreview)
+    setQrFile(file)
+    setQrPreview(file ? URL.createObjectURL(file) : '')
+  }
 
   const quote = useQuery({
     queryKey: ['refund-quote', topUpId],
@@ -76,6 +85,9 @@ export function RequestRefundDialog(props: RequestRefundDialogProps) {
   useEffect(() => {
     setReason('')
     setAmount('')
+    setPayout('')
+    pickQr(null)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [entry?.id])
   useEffect(() => {
     if (quoteReady) setAmount(refundable.toFixed(2))
@@ -86,12 +98,16 @@ export function RequestRefundDialog(props: RequestRefundDialogProps) {
     Number.isFinite(parsed) && parsed > 0 && quoteReady && parsed <= refundable
 
   const submit = useMutation({
-    mutationFn: () => {
-      if (!entry) return Promise.reject(new Error('no order'))
+    mutationFn: async () => {
+      if (!entry) throw new Error('no order')
+      let qrName = ''
+      if (qrFile) qrName = await uploadRefundQr(qrFile)
       return createRefundRequest({
         top_up_id: topUpIdOf(entry),
         reason: reason.trim(),
         amount: parsed.toFixed(2),
+        payout_info: payout.trim() || undefined,
+        qr_file: qrName || undefined,
       })
     },
     onSuccess: () => {
@@ -111,6 +127,8 @@ export function RequestRefundDialog(props: RequestRefundDialogProps) {
         if (!open) {
           setReason('')
           setAmount('')
+          setPayout('')
+          pickQr(null)
         }
         props.onOpenChange(open)
       }}
@@ -173,6 +191,49 @@ export function RequestRefundDialog(props: RequestRefundDialogProps) {
               )}
             </p>
           ) : null}
+        </div>
+        <div className='space-y-1.5'>
+          <Label htmlFor='refund-payout'>
+            {t('Refund account info')} ({t('Optional')})
+          </Label>
+          <Input
+            id='refund-payout'
+            maxLength={500}
+            placeholder={t(
+              'Alipay / WeChat / bank account for manual payout if channel refund is unavailable'
+            )}
+            value={payout}
+            onChange={(e) => setPayout(e.target.value)}
+          />
+        </div>
+        <div className='space-y-1.5'>
+          <Label htmlFor='refund-qr'>
+            {t('Payment QR code')} ({t('Optional')})
+          </Label>
+          <div className='flex items-center gap-3'>
+            <Input
+              id='refund-qr'
+              type='file'
+              accept='image/png,image/jpeg,image/webp,image/gif'
+              className='text-xs'
+              onChange={(e) => {
+                const f = e.target.files?.[0] ?? null
+                if (f && f.size > 5 * 1024 * 1024) {
+                  toast.error(t('Image must be under 5 MB'))
+                  e.target.value = ''
+                  return
+                }
+                pickQr(f)
+              }}
+            />
+            {qrPreview ? (
+              <img
+                src={qrPreview}
+                alt=''
+                className='h-12 w-12 rounded border object-cover'
+              />
+            ) : null}
+          </div>
         </div>
         <div className='space-y-1.5'>
           <Label htmlFor='refund-reason'>{t('Refund reason')}</Label>
