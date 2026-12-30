@@ -120,6 +120,15 @@ func TestCreateRefundRequestBalanceCap(t *testing.T) {
 	assert.ErrorIs(t, err, ErrRefundNoBalance, "zero balance leaves nothing refundable")
 }
 
+// TestTopUpPaidMoneyLegacyFallback 本金快照缺失但有手续费的订单：
+// 实付必须按订单金额兜底，而不是把手续费当全部实付。
+func TestTopUpPaidMoneyLegacyFallback(t *testing.T) {
+	topUp := TopUp{Money: 182, CreditedMoney: decimal.Zero, FeeMoney: decimal.NewFromFloat(3)}
+	assert.Equal(t, "182.00", topUpPaidMoney(&topUp).StringFixed(2), "missing principal snapshot must fall back to order money")
+	topUp.CreditedMoney = decimal.NewFromFloat(180)
+	assert.Equal(t, "183.00", topUpPaidMoney(&topUp).StringFixed(2), "present snapshot sums principal + fee")
+}
+
 func TestCreateRefundRequestDiscountSnapshot(t *testing.T) {
 	db := setupRefundRequestDB(t)
 	setting := operation_setting.GetPaymentSetting()

@@ -122,13 +122,13 @@ func topUpDiscountMoney(topUp *TopUp) decimal.Decimal {
 	return before.Sub(money).Round(2)
 }
 
-// topUpPaidMoney 该单实付：本金+手续费；老订单没有手续费快照时按订单金额计。
+// topUpPaidMoney 该单实付：本金+手续费。本金快照缺失的老订单（手续费
+// 单独存在也不可信）按订单金额兜底。
 func topUpPaidMoney(topUp *TopUp) decimal.Decimal {
-	paid := topUp.CreditedMoney.Add(topUp.FeeMoney)
-	if paid.IsZero() {
+	if !topUp.CreditedMoney.IsPositive() {
 		return decimal.NewFromFloat(topUp.Money)
 	}
-	return paid
+	return topUp.CreditedMoney.Add(topUp.FeeMoney)
 }
 
 // refundableMoney 可退上限 = 实付 × min(1, 当前余额额度/该单到账额度)。
@@ -284,6 +284,23 @@ type AdminRefundRequestRow struct {
 	Username      string `json:"username"`
 	UserQuota     int    `json:"user_quota"`
 	UserUsedQuota int    `json:"user_used_quota"`
+}
+
+// MarshalJSON 嵌入的 RefundRequest 自带 MarshalJSON，方法提升会丢掉行级
+// join 字段——这里显式合并两侧输出。
+func (r AdminRefundRequestRow) MarshalJSON() ([]byte, error) {
+	base, err := r.RefundRequest.MarshalJSON()
+	if err != nil {
+		return nil, err
+	}
+	var merged map[string]any
+	if err := common.Unmarshal(base, &merged); err != nil {
+		return nil, err
+	}
+	merged["username"] = r.Username
+	merged["user_quota"] = r.UserQuota
+	merged["user_used_quota"] = r.UserUsedQuota
+	return common.Marshal(merged)
 }
 
 // AdminListRefundRequests 管理员分页列表，可按状态过滤；附带用户账面信息。
