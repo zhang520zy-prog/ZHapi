@@ -83,6 +83,11 @@ export function ReviewRefundDialog(props: ReviewRefundDialogProps) {
   const reviewable = req.status === 'pending'
   const hasDiscount = Number.parseFloat(req.discount_money) > 0
   const money = (v: string) => formatServerMoney(v, req.currency)
+  // 老申请没有 refundable_money 快照时按实付兜底
+  const refundableCap =
+    Number.parseFloat(req.refundable_money) > 0
+      ? req.refundable_money
+      : req.paid_money
 
   return (
     <Dialog
@@ -131,11 +136,21 @@ export function ReviewRefundDialog(props: ReviewRefundDialogProps) {
             value={<span className='tabular-nums'>{money(req.fee_money)}</span>}
           />
           <DetailRow
-            label={t('Max refundable')}
+            label={t('Requested')}
             value={
               <span className='font-medium tabular-nums'>
-                {money(req.paid_money)}
+                {money(
+                  Number.parseFloat(req.request_money) > 0
+                    ? req.request_money
+                    : req.paid_money
+                )}
               </span>
+            }
+          />
+          <DetailRow
+            label={t('Max refundable')}
+            value={
+              <span className='tabular-nums'>{money(refundableCap)}</span>
             }
           />
           <DetailRow label={t('Credited quota')} value={req.credited_quota} />

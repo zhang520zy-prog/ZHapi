@@ -67,6 +67,27 @@ function RefundRequestsTab(props: { canReview: boolean }) {
         ),
       },
       {
+        accessorKey: 'request_money',
+        header: t('Requested'),
+        cell: ({ row }) => (
+          <div className='tabular-nums'>
+            <div className='font-medium'>
+              {formatServerMoney(
+                row.original.request_money,
+                row.original.currency
+              )}
+            </div>
+            <div className='text-muted-foreground text-xs'>
+              {t('Refund cap')}{' '}
+              {formatServerMoney(
+                row.original.refundable_money,
+                row.original.currency
+              )}
+            </div>
+          </div>
+        ),
+      },
+      {
         accessorKey: 'paid_money',
         header: t('Paid'),
         cell: ({ row }) => (

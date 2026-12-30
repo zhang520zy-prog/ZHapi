@@ -162,6 +162,7 @@ func SetApiRouter(router *gin.Engine) {
 				selfRoute.GET("/invoices/options", controller.GetInvoiceOptions)
 				selfRoute.POST("/invoices", middleware.UserCriticalRateLimit("invoice-apply"), controller.CreateInvoice)
 				selfRoute.GET("/refunds", controller.ListMyRefundRequests)
+				selfRoute.GET("/refunds/quote", controller.GetRefundQuote)
 				selfRoute.POST("/refunds", middleware.UserCriticalRateLimit("refund-apply"), controller.CreateRefundRequest)
 
 				selfRoute.GET("/notifications", controller.ListMyNotifications)

@@ -200,7 +200,7 @@ export function RefundTab() {
                       <div className='text-muted-foreground mt-0.5 text-xs'>
                         {dayjs.unix(r.created_at).format('YYYY-MM-DD HH:mm')}
                         {' · '}
-                        {t('Paid')} ¥{r.paid_money}
+                        {t('Requested')} ¥{r.request_money}
                         {' · '}
                         {t('Reason')}: {r.reason}
                       </div>

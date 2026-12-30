@@ -1,6 +1,7 @@
 package model
 
 import (
+	"fmt"
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
@@ -35,7 +36,7 @@ func seedRefundTopUp(t *testing.T, db *gorm.DB, userId int, amount int64, money 
 		UserId:        userId,
 		Amount:        amount,
 		Money:         money,
-		TradeNo:       "trade-refund-" + status,
+		TradeNo:       fmt.Sprintf("trade-refund-%s-%d-%d", status, userId, amount),
 		PaymentMethod: PaymentMethodStripe,
 		Status:        status,
 		CreateTime:    common.GetTimestamp(),
@@ -49,34 +50,74 @@ func seedRefundTopUp(t *testing.T, db *gorm.DB, userId int, amount int64, money 
 
 func TestCreateRefundRequestValidation(t *testing.T) {
 	db := setupRefundRequestDB(t)
-	user := User{Username: "refund-user", AffCode: "AFF-R1"}
+	// 该单到账额度 = Amount(100) × QuotaPerUnit(500000) = 50,000,000
+	user := User{Username: "refund-user", AffCode: "AFF-R1", Quota: 100_000_000}
 	require.NoError(t, db.Create(&user).Error)
-	other := User{Username: "other-user", AffCode: "AFF-R2"}
+	other := User{Username: "other-user", AffCode: "AFF-R2", Quota: 100_000_000}
 	require.NoError(t, db.Create(&other).Error)
 	topUp := seedRefundTopUp(t, db, user.Id, 100, 90, common.TopUpStatusSuccess)
 	pending := seedRefundTopUp(t, db, user.Id, 50, 50, common.TopUpStatusPending)
 
-	_, err := CreateRefundRequest(user.Id, topUp.Id, "   ")
+	_, err := CreateRefundRequest(user.Id, topUp.Id, "   ", decimal.NewFromFloat(91.5))
 	assert.ErrorIs(t, err, ErrRefundReasonRequired, "empty reason must be rejected")
-	_, err = CreateRefundRequest(user.Id, topUp.Id, string(make([]byte, refundReasonMaxRunes+1)))
+	_, err = CreateRefundRequest(user.Id, topUp.Id, string(make([]byte, refundReasonMaxRunes+1)), decimal.NewFromFloat(91.5))
 	assert.ErrorIs(t, err, ErrRefundReasonRequired, "over-length reason must be rejected")
-	_, err = CreateRefundRequest(other.Id, topUp.Id, "not mine")
+	_, err = CreateRefundRequest(other.Id, topUp.Id, "not mine", decimal.NewFromFloat(1))
 	assert.ErrorIs(t, err, ErrRefundNotRefundable, "another user's order must be rejected")
-	_, err = CreateRefundRequest(user.Id, 99999, "missing order")
+	_, err = CreateRefundRequest(user.Id, 99999, "missing order", decimal.NewFromFloat(1))
 	assert.ErrorIs(t, err, ErrRefundNotRefundable)
-	_, err = CreateRefundRequest(user.Id, pending.Id, "unpaid order")
+	_, err = CreateRefundRequest(user.Id, pending.Id, "unpaid order", decimal.NewFromFloat(1))
 	assert.ErrorIs(t, err, ErrRefundNotRefundable, "non-success order must be rejected")
 
-	req, err := CreateRefundRequest(user.Id, topUp.Id, "多充了，需要退回")
+	_, err = CreateRefundRequest(user.Id, topUp.Id, "zero amount", decimal.Zero)
+	assert.ErrorIs(t, err, ErrRefundAmountInvalid, "zero amount must be rejected")
+	_, err = CreateRefundRequest(user.Id, topUp.Id, "negative", decimal.NewFromFloat(-5))
+	assert.ErrorIs(t, err, ErrRefundAmountInvalid, "negative amount must be rejected")
+	_, err = CreateRefundRequest(user.Id, topUp.Id, "too precise", decimal.NewFromFloat(10.555))
+	assert.ErrorIs(t, err, ErrRefundAmountInvalid, "more than two decimals must be rejected")
+	_, err = CreateRefundRequest(user.Id, topUp.Id, "over paid", decimal.NewFromFloat(91.51))
+	assert.ErrorIs(t, err, ErrRefundExceedsBalance, "amount above refundable cap must be rejected")
+
+	req, err := CreateRefundRequest(user.Id, topUp.Id, "多充了，需要退回", decimal.NewFromFloat(91.5))
 	require.NoError(t, err)
 	assert.Equal(t, RefundStatusPending, req.Status)
 	assert.Equal(t, topUp.TradeNo, req.TradeNo)
 	assert.Equal(t, "91.50", req.PaidMoney.StringFixed(2), "paid = credited + fee")
+	assert.Equal(t, "91.50", req.RequestMoney.StringFixed(2))
+	assert.Equal(t, "91.50", req.RefundableMoney.StringFixed(2), "balance covers the full paid amount")
 	assert.Equal(t, "90.00", req.Money.StringFixed(2))
 	assert.True(t, req.DiscountMoney.IsZero(), "no discount configured")
 
-	_, err = CreateRefundRequest(user.Id, topUp.Id, "again")
+	_, err = CreateRefundRequest(user.Id, topUp.Id, "again", decimal.NewFromFloat(10))
 	assert.ErrorIs(t, err, ErrRefundDuplicate, "pending request blocks a second one")
+}
+
+// TestCreateRefundRequestBalanceCap 可退上限随余额折算：余额只剩一半时最多退
+// 实付的一半；余额清零后申请被整体拒绝。
+func TestCreateRefundRequestBalanceCap(t *testing.T) {
+	db := setupRefundRequestDB(t)
+	// 到账额度 50,000,000，余额减半 → 可退 = 91.50 × 0.5 = 45.75
+	half := User{Username: "half-balance", AffCode: "AFF-H1", Quota: 25_000_000}
+	require.NoError(t, db.Create(&half).Error)
+	topUp := seedRefundTopUp(t, db, half.Id, 100, 90, common.TopUpStatusSuccess)
+
+	quote, err := GetRefundQuote(half.Id, topUp.Id)
+	require.NoError(t, err)
+	assert.Equal(t, "45.75", quote.RefundableMoney.StringFixed(2))
+	assert.Equal(t, "91.50", quote.PaidMoney.StringFixed(2))
+
+	_, err = CreateRefundRequest(half.Id, topUp.Id, "超出可退", decimal.NewFromFloat(50))
+	assert.ErrorIs(t, err, ErrRefundExceedsBalance)
+	req, err := CreateRefundRequest(half.Id, topUp.Id, "退一半", decimal.NewFromFloat(45.75))
+	require.NoError(t, err)
+	assert.Equal(t, "45.75", req.RequestMoney.StringFixed(2))
+	assert.Equal(t, "45.75", req.RefundableMoney.StringFixed(2))
+
+	empty := User{Username: "empty-balance", AffCode: "AFF-E1", Quota: 0}
+	require.NoError(t, db.Create(&empty).Error)
+	topUp2 := seedRefundTopUp(t, db, empty.Id, 100, 90, common.TopUpStatusSuccess)
+	_, err = CreateRefundRequest(empty.Id, topUp2.Id, "余额为零", decimal.NewFromFloat(1))
+	assert.ErrorIs(t, err, ErrRefundNoBalance, "zero balance leaves nothing refundable")
 }
 
 func TestCreateRefundRequestDiscountSnapshot(t *testing.T) {
@@ -85,11 +126,11 @@ func TestCreateRefundRequestDiscountSnapshot(t *testing.T) {
 	setting.AmountDiscount[100] = 0.9
 	t.Cleanup(func() { delete(setting.AmountDiscount, 100) })
 
-	user := User{Username: "discount-user"}
+	user := User{Username: "discount-user", Quota: 100_000_000}
 	require.NoError(t, db.Create(&user).Error)
 	// 面额 ¥100 打 9 折：实收本金 ¥90，优惠 ¥10
 	topUp := seedRefundTopUp(t, db, user.Id, 100, 90, common.TopUpStatusSuccess)
-	req, err := CreateRefundRequest(user.Id, topUp.Id, "测试折扣单退款")
+	req, err := CreateRefundRequest(user.Id, topUp.Id, "测试折扣单退款", decimal.NewFromFloat(91.5))
 	require.NoError(t, err)
 	assert.Equal(t, "10.00", req.DiscountMoney.StringFixed(2), "discount = 90/0.9 - 90 = 10")
 	assert.Equal(t, "91.50", req.PaidMoney.StringFixed(2))
@@ -97,10 +138,10 @@ func TestCreateRefundRequestDiscountSnapshot(t *testing.T) {
 
 func TestReviewRefundRequest(t *testing.T) {
 	db := setupRefundRequestDB(t)
-	user := User{Username: "review-user"}
+	user := User{Username: "review-user", Quota: 100_000_000}
 	require.NoError(t, db.Create(&user).Error)
 	topUp := seedRefundTopUp(t, db, user.Id, 100, 100, common.TopUpStatusSuccess)
-	req, err := CreateRefundRequest(user.Id, topUp.Id, "reason")
+	req, err := CreateRefundRequest(user.Id, topUp.Id, "reason", decimal.NewFromFloat(101.5))
 	require.NoError(t, err)
 
 	_, err = ReviewRefundRequest(req.Id, 1, "bogus", "", req.Version)
@@ -121,22 +162,22 @@ func TestReviewRefundRequest(t *testing.T) {
 	_, err = ReviewRefundRequest(req.Id, 7, RefundStatusRejected, "too late", reviewed.Version+1)
 	assert.ErrorIs(t, err, ErrRefundStatus, "approved request is no longer reviewable")
 
-	_, err = CreateRefundRequest(user.Id, topUp.Id, "retry after approval")
+	_, err = CreateRefundRequest(user.Id, topUp.Id, "retry after approval", decimal.NewFromFloat(1))
 	assert.ErrorIs(t, err, ErrRefundDuplicate, "approved request still blocks a new application")
 }
 
 func TestRefundReapplyAfterRejection(t *testing.T) {
 	db := setupRefundRequestDB(t)
-	user := User{Username: "reapply-user"}
+	user := User{Username: "reapply-user", Quota: 100_000_000}
 	require.NoError(t, db.Create(&user).Error)
 	topUp := seedRefundTopUp(t, db, user.Id, 100, 100, common.TopUpStatusSuccess)
 
-	req, err := CreateRefundRequest(user.Id, topUp.Id, "first try")
+	req, err := CreateRefundRequest(user.Id, topUp.Id, "first try", decimal.NewFromFloat(101.5))
 	require.NoError(t, err)
 	_, err = ReviewRefundRequest(req.Id, 7, RefundStatusRejected, "理由不充分", req.Version)
 	require.NoError(t, err)
 
-	retry, err := CreateRefundRequest(user.Id, topUp.Id, "补充说明后重新申请")
+	retry, err := CreateRefundRequest(user.Id, topUp.Id, "补充说明后重新申请", decimal.NewFromFloat(101.5))
 	require.NoError(t, err, "rejected request must not block re-applying")
 	assert.Equal(t, RefundStatusPending, retry.Status)
 }

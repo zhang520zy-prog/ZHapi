@@ -37,7 +37,8 @@ func TestRefundRequestHTTPFlow(t *testing.T) {
 		&model.UserNotification{}, &model.CasbinRule{}, &model.AuthzRole{}))
 	require.NoError(t, authz.Init(db))
 
-	buyer := model.User{Username: "buyer", AffCode: "RF-B1", Role: common.RoleCommonUser}
+	// 到账额度 = Money(90) × QuotaPerUnit = 45,000,000；余额覆盖整单
+	buyer := model.User{Username: "buyer", AffCode: "RF-B1", Role: common.RoleCommonUser, Quota: 100_000_000}
 	require.NoError(t, db.Create(&buyer).Error)
 	admin := model.User{Username: "pay-admin", AffCode: "RF-A1", Role: common.RoleAdminUser}
 	require.NoError(t, db.Create(&admin).Error)
@@ -52,6 +53,7 @@ func TestRefundRequestHTTPFlow(t *testing.T) {
 	router := gin.New()
 	router.POST("/user/refunds", func(c *gin.Context) { c.Set("id", buyer.Id) }, CreateRefundRequest)
 	router.GET("/user/refunds", func(c *gin.Context) { c.Set("id", buyer.Id) }, ListMyRefundRequests)
+	router.GET("/user/refunds/quote", func(c *gin.Context) { c.Set("id", buyer.Id) }, GetRefundQuote)
 	adminRouter := gin.New()
 	adminRouter.Use(func(c *gin.Context) { c.Set("id", admin.Id); c.Set("role", common.RoleAdminUser) })
 	adminRouter.GET("/refund/admin/requests", middleware.RequirePermission(authz.PaymentRead), AdminListRefundRequests)
@@ -65,13 +67,21 @@ func TestRefundRequestHTTPFlow(t *testing.T) {
 	}
 
 	// 理由必填：空理由与缺字段都拒绝
-	assert.Equal(t, 400, call(router, "POST", "/user/refunds", `{"top_up_id":1,"reason":"  "}`).Code)
+	assert.Equal(t, 400, call(router, "POST", "/user/refunds", `{"top_up_id":1,"reason":"  ","amount":"1"}`).Code)
 	assert.Equal(t, 400, call(router, "POST", "/user/refunds", `{}`).Code)
-	assert.Equal(t, 400, call(router, "POST", "/user/refunds", `{"top_up_id":999,"reason":"x"}`).Code)
+	assert.Equal(t, 400, call(router, "POST", "/user/refunds", `{"top_up_id":999,"reason":"x","amount":"1"}`).Code)
+	assert.Equal(t, 400, call(router, "POST", "/user/refunds", fmt.Sprintf(`{"top_up_id":%d,"reason":"x","amount":"abc"}`, topUp.Id)).Code)
+	assert.Equal(t, 400, call(router, "POST", "/user/refunds", fmt.Sprintf(`{"top_up_id":%d,"reason":"x","amount":"9999"}`, topUp.Id)).Code)
 
-	created := call(router, "POST", "/user/refunds", fmt.Sprintf(`{"top_up_id":%d,"reason":"充值错了需要退回"}`, topUp.Id))
+	// 申请页预览：可退上限=实付（余额充足）
+	quote := call(router, "GET", fmt.Sprintf("/user/refunds/quote?top_up_id=%d", topUp.Id), "")
+	require.Equal(t, 200, quote.Code, quote.Body.String())
+	assert.Contains(t, quote.Body.String(), `"refundable_money":"91.50"`)
+
+	created := call(router, "POST", "/user/refunds", fmt.Sprintf(`{"top_up_id":%d,"reason":"充值错了需要退回","amount":"45.00"}`, topUp.Id))
 	require.Equal(t, 200, created.Code, created.Body.String())
 	assert.Contains(t, created.Body.String(), `"discount_money"`)
+	assert.Contains(t, created.Body.String(), `"request_money":"45.00"`)
 
 	listed := call(router, "GET", "/user/refunds", "")
 	require.Equal(t, 200, listed.Code)

@@ -5,25 +5,53 @@ import (
 	"fmt"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/gin-gonic/gin"
+	"github.com/shopspring/decimal"
 )
 
-// CreateRefundRequest 用户对已成功充值单发起退款申请，退款理由必填。
+// GetRefundQuote 申请页预览：返回该单按当前余额折算的可退金额（优惠已扣除）。
+func GetRefundQuote(c *gin.Context) {
+	topUpId, err := strconv.Atoi(c.Query("top_up_id"))
+	if err != nil || topUpId <= 0 {
+		common.ApiErrorMsg(c, "Invalid top up id")
+		return
+	}
+	quote, err := model.GetRefundQuote(c.GetInt("id"), topUpId)
+	if err != nil {
+		if errors.Is(err, model.ErrRefundNotRefundable) {
+			c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "This order is not refundable"})
+			return
+		}
+		common.ApiError(c, err)
+		return
+	}
+	common.ApiSuccess(c, quote)
+}
+
+// CreateRefundRequest 用户对已成功充值单发起退款申请：理由必填，金额必须为
+// 正数（两位小数）且不超过按当前余额折算的可退上限（优惠部分不可退）。
 func CreateRefundRequest(c *gin.Context) {
 	var input struct {
 		TopUpId int    `json:"top_up_id"`
 		Reason  string `json:"reason"`
+		Amount  string `json:"amount"`
 	}
 	if err := common.DecodeJson(c.Request.Body, &input); err != nil || input.TopUpId <= 0 {
 		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "Invalid refund request"})
 		return
 	}
-	request, err := model.CreateRefundRequest(c.GetInt("id"), input.TopUpId, input.Reason)
+	amount, err := decimal.NewFromString(strings.TrimSpace(input.Amount))
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "A valid refund amount is required"})
+		return
+	}
+	request, err := model.CreateRefundRequest(c.GetInt("id"), input.TopUpId, input.Reason, amount)
 	if err != nil {
 		switch {
 		case errors.Is(err, model.ErrRefundReasonRequired):
@@ -32,6 +60,12 @@ func CreateRefundRequest(c *gin.Context) {
 			c.JSON(http.StatusConflict, gin.H{"success": false, "message": "A refund request for this order is already pending"})
 		case errors.Is(err, model.ErrRefundNotRefundable):
 			c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "This order is not refundable"})
+		case errors.Is(err, model.ErrRefundNoBalance):
+			c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "No refundable balance on this order"})
+		case errors.Is(err, model.ErrRefundAmountInvalid):
+			c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "A valid refund amount is required"})
+		case errors.Is(err, model.ErrRefundExceedsBalance):
+			c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": err.Error()})
 		default:
 			common.ApiError(c, err)
 		}
@@ -39,8 +73,10 @@ func CreateRefundRequest(c *gin.Context) {
 	}
 	subject := fmt.Sprintf("新的退款申请 #%d", request.Id)
 	content := fmt.Sprintf(
-		"用户 #%d 对充值单 %s 发起退款申请（实付 %s %s，待审核）",
-		request.UserId, request.TradeNo, request.PaidMoney.StringFixed(2), request.Currency,
+		"用户 #%d 对充值单 %s 发起退款申请（申请 %s %s / 实付 %s %s，待审核）",
+		request.UserId, request.TradeNo,
+		request.RequestMoney.StringFixed(2), request.Currency,
+		request.PaidMoney.StringFixed(2), request.Currency,
 	)
 	go service.NotifyPaymentReviewAdmins(subject, content)
 	common.ApiSuccess(c, request)
@@ -107,8 +143,8 @@ func AdminReviewRefundRequest(c *gin.Context) {
 	if request.Status == model.RefundStatusApproved {
 		subject = fmt.Sprintf("退款申请 #%d 已通过", request.Id)
 		content = fmt.Sprintf(
-			"您对充值单 %s 的退款申请已通过审核，财务将按实付金额 %s %s 人工退款（优惠部分不予退还）。",
-			request.TradeNo, request.PaidMoney.StringFixed(2), request.Currency,
+			"您对充值单 %s 的退款申请已通过审核，财务将按申请金额 %s %s 人工退款（优惠部分不予退还）。",
+			request.TradeNo, request.RequestMoney.StringFixed(2), request.Currency,
 		)
 	} else {
 		subject = fmt.Sprintf("退款申请 #%d 被驳回", request.Id)

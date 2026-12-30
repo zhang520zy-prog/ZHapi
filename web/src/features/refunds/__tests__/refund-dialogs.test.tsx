@@ -42,6 +42,8 @@ const discountedRequest: RefundRequest = {
   fee_money: '1.50',
   paid_money: '91.50',
   discount_money: '10.00',
+  request_money: '45.00',
+  refundable_money: '45.75',
   credited_quota: 50000000,
   currency: 'CNY',
   version: 1,
@@ -62,7 +64,18 @@ afterEach(() => {
 })
 
 describe('RequestRefundDialog', () => {
-  it('requires a refund reason before submitting', async () => {
+  it('shows the refundable quote and posts reason plus amount', async () => {
+    vi.spyOn(api, 'get').mockResolvedValue({
+      data: {
+        success: true,
+        data: {
+          refundable_money: '91.50',
+          paid_money: '91.50',
+          discount_money: '0.00',
+          currency: 'CNY',
+        },
+      },
+    } as never)
     const postSpy = vi.spyOn(api, 'post').mockResolvedValue({
       data: { success: true, data: {} },
     } as never)
@@ -75,15 +88,21 @@ describe('RequestRefundDialog', () => {
     )
     const submit = screen.getByRole('button', { name: 'Submit request' })
     expect(submit).toBeDisabled()
+    // 报价加载后金额默认填可退上限
+    const amountInput = await screen.findByLabelText('Refund amount')
     await userEvent.type(
       screen.getByLabelText('Refund reason'),
       '买错了档位，需要退回'
     )
     expect(submit).toBeEnabled()
+    // 自由金额：改填部分退款
+    await userEvent.clear(amountInput)
+    await userEvent.type(amountInput, '45.00')
     await userEvent.click(submit)
     expect(postSpy).toHaveBeenCalledWith('/api/user/refunds', {
       top_up_id: 42,
       reason: '买错了档位，需要退回',
+      amount: '45.00',
     })
   })
 })

@@ -21,6 +21,7 @@ import { requireServerSuccess } from '@/lib/server-error-message'
 
 import type {
   CreateRefundInput,
+  RefundQuote,
   RefundRequest,
   ReviewRefundInput,
 } from './types'
@@ -30,6 +31,13 @@ export async function createRefundRequest(
 ): Promise<RefundRequest> {
   const res = await api.post('/api/user/refunds', input)
   return requireServerSuccess(res.data).data as RefundRequest
+}
+
+export async function getRefundQuote(topUpId: number): Promise<RefundQuote> {
+  const res = await api.get('/api/user/refunds/quote', {
+    params: { top_up_id: topUpId },
+  })
+  return requireServerSuccess(res.data).data as RefundQuote
 }
 
 export async function listMyRefundRequests(): Promise<RefundRequest[]> {

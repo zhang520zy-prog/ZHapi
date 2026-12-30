@@ -16,8 +16,8 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useMutation } from '@tanstack/react-query'
-import { useState } from 'react'
+import { useMutation, useQuery } from '@tanstack/react-query'
+import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
@@ -29,13 +29,14 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
+import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
 import { formatServerMoney } from '@/lib/currency'
 import { handleServerError } from '@/lib/handle-server-error'
 
 import type { BillingEntry } from '@/features/wallet/types'
-import { createRefundRequest } from '../api'
+import { createRefundRequest, getRefundQuote } from '../api'
 
 interface RequestRefundDialogProps {
   entry: BillingEntry | null
@@ -47,11 +48,42 @@ function topUpIdOf(entry: BillingEntry): number {
   return Number.parseInt(entry.id.split(':')[1] ?? '0')
 }
 
-// 用户退款申请弹窗：订单摘要 + 必填退款理由（服务端同样强校验）。
+// 用户退款申请弹窗：可退额度预览（余额折算、优惠已扣除）+ 自由金额 + 必填理由。
 export function RequestRefundDialog(props: RequestRefundDialogProps) {
   const { t } = useTranslation()
   const entry = props.entry
   const [reason, setReason] = useState('')
+  const [amount, setAmount] = useState('')
+  const topUpId = entry ? topUpIdOf(entry) : 0
+
+  const quote = useQuery({
+    queryKey: ['refund-quote', topUpId],
+    queryFn: () => getRefundQuote(topUpId),
+    enabled: entry != null,
+    retry: false,
+    meta: { errorToast: false },
+  })
+  const refundable = Number.parseFloat(quote.data?.refundable_money ?? '')
+  const quoteReady = quote.isSuccess && Number.isFinite(refundable) && refundable > 0
+
+  let refundableLabel = '…'
+  if (!quote.isPending) {
+    refundableLabel = quoteReady
+      ? formatServerMoney(quote.data?.refundable_money ?? '0', quote.data?.currency ?? '')
+      : t('No refundable balance')
+  }
+
+  useEffect(() => {
+    setReason('')
+    setAmount('')
+  }, [entry?.id])
+  useEffect(() => {
+    if (quoteReady) setAmount(refundable.toFixed(2))
+  }, [quoteReady, refundable])
+
+  const parsed = Number.parseFloat(amount)
+  const amountValid =
+    Number.isFinite(parsed) && parsed > 0 && quoteReady && parsed <= refundable
 
   const submit = useMutation({
     mutationFn: () => {
@@ -59,6 +91,7 @@ export function RequestRefundDialog(props: RequestRefundDialogProps) {
       return createRefundRequest({
         top_up_id: topUpIdOf(entry),
         reason: reason.trim(),
+        amount: parsed.toFixed(2),
       })
     },
     onSuccess: () => {
@@ -75,7 +108,10 @@ export function RequestRefundDialog(props: RequestRefundDialogProps) {
     <Dialog
       open={props.entry != null}
       onOpenChange={(open) => {
-        if (!open) setReason('')
+        if (!open) {
+          setReason('')
+          setAmount('')
+        }
         props.onOpenChange(open)
       }}
     >
@@ -94,11 +130,49 @@ export function RequestRefundDialog(props: RequestRefundDialogProps) {
               {formatServerMoney(entry.total_money, entry.currency)}
             </span>
           </div>
+          <div className='grid grid-cols-[7rem_1fr] gap-2'>
+            <span className='text-muted-foreground'>
+              {t('Refundable balance')}
+            </span>
+            <span className='font-medium tabular-nums'>{refundableLabel}</span>
+          </div>
           <p className='text-muted-foreground text-xs'>
             {t(
-              'Refunds are limited to the amount actually paid; promotional credit is not refundable.'
+              'Refunds are limited by your remaining balance and the amount actually paid; promotional credit is deducted automatically.'
             )}
           </p>
+        </div>
+        <div className='space-y-1.5'>
+          <div className='flex items-center justify-between'>
+            <Label htmlFor='refund-amount'>{t('Refund amount')}</Label>
+            <Button
+              type='button'
+              variant='ghost'
+              size='sm'
+              className='h-6 px-2 text-xs'
+              disabled={!quoteReady}
+              onClick={() => setAmount(refundable.toFixed(2))}
+            >
+              {t('Full refund')}
+            </Button>
+          </div>
+          <Input
+            id='refund-amount'
+            type='number'
+            min='0.01'
+            step='0.01'
+            max={quoteReady ? refundable : undefined}
+            value={amount}
+            disabled={!quoteReady || submit.isPending}
+            onChange={(e) => setAmount(e.target.value)}
+          />
+          {amount !== '' && !amountValid && quoteReady ? (
+            <p className='text-destructive text-xs'>
+              {t(
+                'Amount must be a positive number up to the refundable balance'
+              )}
+            </p>
+          ) : null}
         </div>
         <div className='space-y-1.5'>
           <Label htmlFor='refund-reason'>{t('Refund reason')}</Label>
@@ -121,7 +195,7 @@ export function RequestRefundDialog(props: RequestRefundDialogProps) {
           </Button>
           <Button
             type='button'
-            disabled={!reason.trim() || submit.isPending}
+            disabled={!reason.trim() || !amountValid || submit.isPending}
             onClick={() => submit.mutate()}
           >
             {t('Submit request')}
