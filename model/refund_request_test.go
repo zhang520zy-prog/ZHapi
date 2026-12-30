@@ -202,6 +202,54 @@ func TestReviewRefundRequestInsufficientQuota(t *testing.T) {
 	assert.Equal(t, 10, after.Quota, "failed approval must not debit quota")
 }
 
+// TestReviewRefundRequestChannelAlreadyRefunded 渠道侧（Stripe）已退款过的订单：
+// webhook 已按累计口径冲正过额度，此时再批准申请会叠加成双扣——必须拒绝。
+func TestReviewRefundRequestChannelAlreadyRefunded(t *testing.T) {
+	db := setupRefundRequestDB(t)
+	user := User{Username: "chan-user", Quota: 100_000_000}
+	require.NoError(t, db.Create(&user).Error)
+	topUp := seedRefundTopUp(t, db, user.Id, 100, 100, common.TopUpStatusSuccess)
+	req, err := CreateRefundRequest(user.Id, topUp.Id, "reason", decimal.NewFromFloat(101.5))
+	require.NoError(t, err)
+	receipt := PaymentReceipt{
+		TransactionKey: "rk-1", Provider: PaymentProviderStripe, PaymentIntent: "pi_1",
+		UserID: user.Id, TopUpID: topUp.Id, PaidMinor: 10150, RefundedMinor: 5050,
+		Currency: "CNY", CreditedQuota: 50_000_000, ReversedQuota: 25_000_000, Version: 1,
+	}
+	require.NoError(t, db.Create(&receipt).Error)
+
+	_, err = ReviewRefundRequest(req.Id, 7, RefundStatusApproved, "", req.Version)
+	assert.ErrorIs(t, err, ErrRefundChannelRefunded, "channel refund already applied must block approval")
+	var reloaded RefundRequest
+	require.NoError(t, db.Take(&reloaded, req.Id).Error)
+	assert.Equal(t, RefundStatusPending, reloaded.Status)
+}
+
+// TestReviewRefundRequestReceiptSync 批准时同步累加收据 reversed_quota，
+// 后续渠道回调按累计口径只对差额补冲。
+func TestReviewRefundRequestReceiptSync(t *testing.T) {
+	db := setupRefundRequestDB(t)
+	user := User{Username: "sync-user", Quota: 100_000_000}
+	require.NoError(t, db.Create(&user).Error)
+	topUp := seedRefundTopUp(t, db, user.Id, 100, 100, common.TopUpStatusSuccess)
+	req, err := CreateRefundRequest(user.Id, topUp.Id, "reason", decimal.NewFromFloat(50.75))
+	require.NoError(t, err)
+	receipt := PaymentReceipt{
+		TransactionKey: "rk-2", Provider: PaymentProviderStripe, PaymentIntent: "pi_2",
+		UserID: user.Id, TopUpID: topUp.Id, PaidMinor: 10150, Currency: "CNY",
+		CreditedQuota: 50_000_000, Version: 1,
+	}
+	require.NoError(t, db.Create(&receipt).Error)
+
+	reviewed, err := ReviewRefundRequest(req.Id, 7, RefundStatusApproved, "", req.Version)
+	require.NoError(t, err)
+	// delta = 50,000,000 × 50.75/101.50 = 25,000,000
+	assert.Equal(t, 25_000_000, reviewed.ReversedQuota)
+	var synced PaymentReceipt
+	require.NoError(t, db.Take(&synced, receipt.ID).Error)
+	assert.Equal(t, 25_000_000, synced.ReversedQuota, "receipt must carry the cumulative reversed quota")
+}
+
 func TestRefundReapplyAfterRejection(t *testing.T) {
 	db := setupRefundRequestDB(t)
 	user := User{Username: "reapply-user", Quota: 100_000_000}

@@ -38,6 +38,7 @@ var (
 	ErrRefundAmountInvalid   = errors.New("invalid refund amount")
 	ErrRefundExceedsBalance  = errors.New("refund amount exceeds refundable balance")
 	ErrRefundInsufficientQuota = errors.New("user balance no longer covers the requested amount")
+	ErrRefundChannelRefunded   = errors.New("a channel refund was already applied to this order")
 )
 
 type RefundRequest struct {
@@ -379,8 +380,9 @@ func ReviewRefundRequest(id int, reviewerId int, action string, note string, exp
 // delta = 到账额度 × 申请金额 / 实付。冲正随审核同事务提交：
 //   - 用户额度原子扣减，不足则整个审批回滚（ErrRefundInsufficientQuota）
 //   - 同步累加 payment_receipts.reversed_quota，Stripe charge.refunded 回调
-//     按累计值重算时不会重复扣减
-//   - 分销佣金按同一累计口径幂等冲回
+//     按累计值重算时不会重复扣减；渠道已退过款的订单直接拒绝审批，
+//     防止审批扣减与 webhook 冲正叠加成双扣
+//   - 分销佣金按累计口径幂等冲回（含此前 webhook 已冲的部分）
 // 老申请没有 request_money 快照时按实付全退处理。
 func reverseQuotaForRequestTx(tx *gorm.DB, request *RefundRequest) (int, error) {
 	requestMoney := request.RequestMoney
@@ -402,6 +404,18 @@ func reverseQuotaForRequestTx(tx *gorm.DB, request *RefundRequest) (int, error) 
 	if delta <= 0 {
 		return 0, nil
 	}
+	// 渠道侧若已记录过退款（运营绕开申请流直接在 Stripe 退的单），审批再扣
+	// 会与 webhook 冲正叠加成双扣——拒掉走财务复核人工对账。
+	var receipt PaymentReceipt
+	receiptErr := lockForUpdate(tx).Where("top_up_id = ?", request.TopUpId).Take(&receipt).Error
+	switch {
+	case receiptErr == nil:
+		if receipt.RefundedMinor > 0 {
+			return 0, ErrRefundChannelRefunded
+		}
+	case !errors.Is(receiptErr, gorm.ErrRecordNotFound):
+		return 0, receiptErr
+	}
 	result := tx.Model(&User{}).
 		Where("id = ? AND quota >= ?", request.UserId, delta).
 		Update("quota", gorm.Expr("quota - ?", delta))
@@ -411,13 +425,22 @@ func reverseQuotaForRequestTx(tx *gorm.DB, request *RefundRequest) (int, error) 
 	if result.RowsAffected != 1 {
 		return 0, ErrRefundInsufficientQuota
 	}
-	// 累加收据已冲正额度，渠道退款回调按累计口径只对差额补冲。
-	if err := tx.Model(&PaymentReceipt{}).
-		Where("top_up_id = ?", request.TopUpId).
-		Update("reversed_quota", gorm.Expr("reversed_quota + ?", delta)).Error; err != nil {
-		return 0, err
+	// 累加收据已冲正额度，渠道退款回调按累计口径只对差额补冲；佣金冲正
+	// 同样按累计值，覆盖此前 webhook 已冲过的部分。
+	cumulative := delta
+	credited := request.CreditedQuota
+	if receiptErr == nil {
+		cumulative = receipt.ReversedQuota + delta
+		if receipt.CreditedQuota > 0 {
+			credited = receipt.CreditedQuota
+		}
+		if err := tx.Model(&PaymentReceipt{}).
+			Where("id = ?", receipt.ID).
+			Update("reversed_quota", cumulative).Error; err != nil {
+			return 0, err
+		}
 	}
-	if err := reverseCommissionsForTopUpTx(tx, request.TopUpId, delta, request.CreditedQuota); err != nil {
+	if err := reverseCommissionsForTopUpTx(tx, request.TopUpId, cumulative, credited); err != nil {
 		return 0, err
 	}
 	return delta, nil
