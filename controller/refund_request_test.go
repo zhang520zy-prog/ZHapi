@@ -34,7 +34,8 @@ func TestRefundRequestHTTPFlow(t *testing.T) {
 		_ = sqlDB.Close()
 	})
 	require.NoError(t, db.AutoMigrate(&model.User{}, &model.TopUp{}, &model.Log{}, &model.RefundRequest{},
-		&model.UserNotification{}, &model.CasbinRule{}, &model.AuthzRole{}))
+		&model.UserNotification{}, &model.CasbinRule{}, &model.AuthzRole{},
+		&model.PaymentReceipt{}, &model.CommissionRecord{}))
 	require.NoError(t, authz.Init(db))
 
 	// 到账额度 = Money(90) × QuotaPerUnit = 45,000,000；余额覆盖整单

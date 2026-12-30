@@ -32,7 +32,7 @@ import {
 } from '@/components/ui/dialog'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
-import { formatServerMoney } from '@/lib/currency'
+import { formatQuotaWithCurrency, formatServerMoney } from '@/lib/currency'
 import dayjs from '@/lib/dayjs'
 import { handleServerError } from '@/lib/handle-server-error'
 
@@ -104,7 +104,24 @@ export function ReviewRefundDialog(props: ReviewRefundDialogProps) {
           </DialogTitle>
         </DialogHeader>
         <div className='space-y-2'>
-          <DetailRow label={t('User')} value={`#${req.user_id}`} />
+          <DetailRow
+            label={t('User')}
+            value={`${req.username ?? ''} #${req.user_id}`.trim()}
+          />
+          <DetailRow
+            label={t('Balance')}
+            value={
+              <span className='tabular-nums'>
+                {req.user_quota != null
+                  ? formatQuotaWithCurrency(req.user_quota)
+                  : '—'}
+                <span className='text-muted-foreground'>
+                  {' '}
+                  · {t('At apply')} {formatQuotaWithCurrency(req.apply_quota)}
+                </span>
+              </span>
+            }
+          />
           <DetailRow
             label={t('Order')}
             value={<code className='font-mono'>{req.trade_no}</code>}
@@ -153,7 +170,20 @@ export function ReviewRefundDialog(props: ReviewRefundDialogProps) {
               <span className='tabular-nums'>{money(refundableCap)}</span>
             }
           />
-          <DetailRow label={t('Credited quota')} value={req.credited_quota} />
+          <DetailRow
+            label={t('Credited quota')}
+            value={formatQuotaWithCurrency(req.credited_quota)}
+          />
+          {req.reversed_quota > 0 ? (
+            <DetailRow
+              label={t('Quota reversed')}
+              value={
+                <span className='tabular-nums'>
+                  −{formatQuotaWithCurrency(req.reversed_quota)}
+                </span>
+              }
+            />
+          ) : null}
           <DetailRow label={t('Refund reason')} value={req.reason} />
           <DetailRow
             label={t('Applied')}

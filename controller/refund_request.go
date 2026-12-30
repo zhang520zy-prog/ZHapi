@@ -131,6 +131,8 @@ func AdminReviewRefundRequest(c *gin.Context) {
 			c.JSON(http.StatusConflict, gin.H{"success": false, "code": "VERSION_CONFLICT", "message": "Refund request changed, refresh and retry"})
 		case errors.Is(err, model.ErrRefundStatus):
 			c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "Refund request is not in a reviewable status"})
+		case errors.Is(err, model.ErrRefundInsufficientQuota):
+			c.JSON(http.StatusConflict, gin.H{"success": false, "code": "INSUFFICIENT_BALANCE", "message": "User balance no longer covers the requested amount; review the account before approving"})
 		case errors.Is(err, model.ErrRefundReviewInput):
 			c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "A valid action is required; rejecting needs a note"})
 		default:

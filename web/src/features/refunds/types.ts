@@ -44,6 +44,14 @@ export interface RefundRequest {
   request_money: string
   refundable_money: string
   credited_quota: number
+  /** 申请时用户额度快照 */
+  apply_quota: number
+  /** 审批通过时已冲正的额度 */
+  reversed_quota: number
+  /** 管理端列表附带的用户账面信息（用户列表接口不返回） */
+  username?: string
+  user_quota?: number
+  user_used_quota?: number
   currency: string
   version: number
   created_at: number

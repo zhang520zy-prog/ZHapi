@@ -27,7 +27,7 @@ import { SectionPageLayout } from '@/components/layout'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { hasPermission } from '@/lib/admin-permissions'
-import { formatServerMoney } from '@/lib/currency'
+import { formatQuotaWithCurrency, formatServerMoney } from '@/lib/currency'
 import dayjs from '@/lib/dayjs'
 import { ROLE } from '@/lib/roles'
 import { cn } from '@/lib/utils'
@@ -56,7 +56,38 @@ function RefundRequestsTab(props: { canReview: boolean }) {
   const columns = useMemo<ColumnDef<RefundRequest>[]>(
     () => [
       { accessorKey: 'id', header: 'ID' },
-      { accessorKey: 'user_id', header: t('User') },
+      {
+        accessorKey: 'user_id',
+        header: t('User'),
+        cell: ({ row }) => (
+          <div>
+            <div className='font-medium'>
+              {row.original.username ?? `#${row.original.user_id}`}
+            </div>
+            <div className='text-muted-foreground text-xs'>
+              #{row.original.user_id}
+            </div>
+          </div>
+        ),
+      },
+      {
+        id: 'balance',
+        header: t('Balance'),
+        cell: ({ row }) => {
+          const r = row.original
+          return (
+            <div className='text-xs tabular-nums'>
+              <div>
+                {t('Now')}{' '}
+                {r.user_quota != null ? formatQuotaWithCurrency(r.user_quota) : '—'}
+              </div>
+              <div className='text-muted-foreground'>
+                {t('At apply')} {formatQuotaWithCurrency(r.apply_quota)}
+              </div>
+            </div>
+          )
+        },
+      },
       {
         accessorKey: 'trade_no',
         header: t('Order'),

@@ -27,7 +27,7 @@ func setupRefundRequestDB(t *testing.T) *gorm.DB {
 		DB, LOG_DB, common.RedisEnabled = previousDB, previousLog, previousRedis
 		_ = sqlDB.Close()
 	})
-	require.NoError(t, db.AutoMigrate(&User{}, &TopUp{}, &RefundRequest{}))
+	require.NoError(t, db.AutoMigrate(&User{}, &TopUp{}, &RefundRequest{}, &PaymentReceipt{}, &CommissionRecord{}))
 	return db
 }
 
@@ -158,12 +158,39 @@ func TestReviewRefundRequest(t *testing.T) {
 	assert.Equal(t, RefundStatusApproved, reviewed.Status)
 	assert.Equal(t, 7, reviewed.ReviewerId)
 	assert.NotZero(t, reviewed.ReviewedAt)
+	// 审批通过即按申请金额比例冲正额度：100×500000 × 101.5/101.5 = 50,000,000
+	var after User
+	require.NoError(t, db.Select("quota").Take(&after, user.Id).Error)
+	assert.Equal(t, 50_000_000, after.Quota)
+	assert.Equal(t, 50_000_000, reviewed.ReversedQuota)
 
 	_, err = ReviewRefundRequest(req.Id, 7, RefundStatusRejected, "too late", reviewed.Version+1)
 	assert.ErrorIs(t, err, ErrRefundStatus, "approved request is no longer reviewable")
 
 	_, err = CreateRefundRequest(user.Id, topUp.Id, "retry after approval", decimal.NewFromFloat(1))
 	assert.ErrorIs(t, err, ErrRefundDuplicate, "approved request still blocks a new application")
+}
+
+// TestReviewRefundRequestInsufficientQuota 用户在申请后花掉余额：审批时额度
+// 不足以覆盖申请金额，整个审批回滚（含状态），管理员需驳回或人工处理。
+func TestReviewRefundRequestInsufficientQuota(t *testing.T) {
+	db := setupRefundRequestDB(t)
+	user := User{Username: "spent-user", Quota: 50_000_000}
+	require.NoError(t, db.Create(&user).Error)
+	topUp := seedRefundTopUp(t, db, user.Id, 100, 100, common.TopUpStatusSuccess)
+	req, err := CreateRefundRequest(user.Id, topUp.Id, "reason", decimal.NewFromFloat(101.5))
+	require.NoError(t, err)
+
+	require.NoError(t, db.Model(&User{}).Where("id = ?", user.Id).Update("quota", 10).Error)
+	_, err = ReviewRefundRequest(req.Id, 7, RefundStatusApproved, "", req.Version)
+	assert.ErrorIs(t, err, ErrRefundInsufficientQuota)
+
+	var reloaded RefundRequest
+	require.NoError(t, db.Take(&reloaded, req.Id).Error)
+	assert.Equal(t, RefundStatusPending, reloaded.Status, "failed approval must roll back status")
+	var after User
+	require.NoError(t, db.Select("quota").Take(&after, user.Id).Error)
+	assert.Equal(t, 10, after.Quota, "failed approval must not debit quota")
 }
 
 func TestRefundReapplyAfterRejection(t *testing.T) {

@@ -37,6 +37,7 @@ var (
 	ErrRefundNoBalance       = errors.New("no refundable balance")
 	ErrRefundAmountInvalid   = errors.New("invalid refund amount")
 	ErrRefundExceedsBalance  = errors.New("refund amount exceeds refundable balance")
+	ErrRefundInsufficientQuota = errors.New("user balance no longer covers the requested amount")
 )
 
 type RefundRequest struct {
@@ -63,6 +64,9 @@ type RefundRequest struct {
 	RefundableMoney decimal.Decimal `json:"-" gorm:"type:decimal(18,2);not null;default:0.00"`
 	CreditedQuota   int             `json:"credited_quota"`
 	Currency        string          `json:"currency" gorm:"type:varchar(8);not null;default:''"`
+	// ApplyQuota 申请时用户额度快照；ReversedQuota 审批通过时已冲正的额度。
+	ApplyQuota    int `json:"apply_quota"`
+	ReversedQuota int `json:"reversed_quota" gorm:"default:0"`
 
 	Version   int   `json:"version" gorm:"default:1"`
 	CreatedAt int64 `json:"created_at" gorm:"type:bigint"`
@@ -150,6 +154,7 @@ type refundableContext struct {
 	topUp      TopUp
 	paid       decimal.Decimal
 	refundable decimal.Decimal
+	userQuota  int
 }
 
 func loadRefundableContext(db *gorm.DB, userId int, topUpId int) (*refundableContext, error) {
@@ -169,6 +174,7 @@ func loadRefundableContext(db *gorm.DB, userId int, topUpId int) (*refundableCon
 		topUp:      topUp,
 		paid:       paid,
 		refundable: refundableMoney(&topUp, paid, user.Quota),
+		userQuota:  user.Quota,
 	}, nil
 }
 
@@ -244,6 +250,7 @@ func CreateRefundRequest(userId int, topUpId int, reason string, requestMoney de
 		RefundableMoney: ctx.refundable,
 		CreditedQuota:   creditedQuota,
 		Currency:        ctx.topUp.Currency,
+		ApplyQuota:      ctx.userQuota,
 	}
 	err = DB.Transaction(func(tx *gorm.DB) error {
 		var existing int64
@@ -270,18 +277,31 @@ func GetUserRefundRequests(userId int) ([]RefundRequest, error) {
 	return rows, err
 }
 
-// AdminListRefundRequests 管理员分页列表，可按状态过滤。
-func AdminListRefundRequests(status string, start int, size int) ([]RefundRequest, int64, error) {
+// AdminRefundRequestRow 管理端行：申请记录 + 用户账面（用户名、当前/已用额度），
+// 免去审核时再查用户表。
+type AdminRefundRequestRow struct {
+	RefundRequest
+	Username      string `json:"username"`
+	UserQuota     int    `json:"user_quota"`
+	UserUsedQuota int    `json:"user_used_quota"`
+}
+
+// AdminListRefundRequests 管理员分页列表，可按状态过滤；附带用户账面信息。
+func AdminListRefundRequests(status string, start int, size int) ([]AdminRefundRequestRow, int64, error) {
 	var total int64
 	q := DB.Model(&RefundRequest{})
 	if status != "" {
-		q = q.Where("status = ?", status)
+		q = q.Where("refund_requests.status = ?", status)
 	}
 	if err := q.Count(&total).Error; err != nil {
 		return nil, 0, err
 	}
-	var rows []RefundRequest
-	err := q.Order("created_at DESC, id DESC").Offset(start).Limit(size).Find(&rows).Error
+	var rows []AdminRefundRequestRow
+	err := q.
+		Select("refund_requests.*, users.username AS username, users.quota AS user_quota, users.used_quota AS user_used_quota").
+		Joins("LEFT JOIN users ON users.id = refund_requests.user_id").
+		Order("refund_requests.created_at DESC, refund_requests.id DESC").
+		Offset(start).Limit(size).Find(&rows).Error
 	return rows, total, err
 }
 
@@ -315,17 +335,73 @@ func ReviewRefundRequest(id int, reviewerId int, action string, note string, exp
 			return ErrRefundStatus
 		}
 		now := common.GetTimestamp()
-		return tx.Model(&request).Updates(map[string]any{
+		updates := map[string]any{
 			"status":      action,
 			"review_note": note,
 			"reviewer_id": reviewerId,
 			"reviewed_at": now,
 			"updated_at":  now,
 			"version":     gorm.Expr("version + 1"),
-		}).Error
+		}
+		if approved {
+			delta, err := reverseQuotaForRequestTx(tx, &request)
+			if err != nil {
+				return err
+			}
+			updates["reversed_quota"] = delta
+		}
+		return tx.Model(&request).Updates(updates).Error
 	})
 	if err != nil {
 		return nil, err
 	}
 	return &request, nil
+}
+
+// reverseQuotaForRequestTx 审批通过时按申请金额比例冲正用户额度：
+// delta = 到账额度 × 申请金额 / 实付。冲正随审核同事务提交：
+//   - 用户额度原子扣减，不足则整个审批回滚（ErrRefundInsufficientQuota）
+//   - 同步累加 payment_receipts.reversed_quota，Stripe charge.refunded 回调
+//     按累计值重算时不会重复扣减
+//   - 分销佣金按同一累计口径幂等冲回
+// 老申请没有 request_money 快照时按实付全退处理。
+func reverseQuotaForRequestTx(tx *gorm.DB, request *RefundRequest) (int, error) {
+	requestMoney := request.RequestMoney
+	if !requestMoney.IsPositive() {
+		requestMoney = request.PaidMoney
+	}
+	if request.CreditedQuota <= 0 || !request.PaidMoney.IsPositive() {
+		return 0, nil
+	}
+	deltaDec := decimal.NewFromInt(int64(request.CreditedQuota)).
+		Mul(requestMoney).
+		Div(request.PaidMoney).
+		Truncate(0)
+	delta, clamp := common.QuotaFromDecimalChecked(deltaDec)
+	if clamp != nil {
+		return 0, clamp
+	}
+	delta = min(delta, request.CreditedQuota)
+	if delta <= 0 {
+		return 0, nil
+	}
+	result := tx.Model(&User{}).
+		Where("id = ? AND quota >= ?", request.UserId, delta).
+		Update("quota", gorm.Expr("quota - ?", delta))
+	if result.Error != nil {
+		return 0, result.Error
+	}
+	if result.RowsAffected != 1 {
+		return 0, ErrRefundInsufficientQuota
+	}
+	// 累加收据已冲正额度，渠道退款回调按累计口径只对差额补冲。
+	if err := tx.Model(&PaymentReceipt{}).
+		Where("top_up_id = ?", request.TopUpId).
+		Update("reversed_quota", gorm.Expr("reversed_quota + ?", delta)).Error; err != nil {
+		return 0, err
+	}
+	if err := reverseCommissionsForTopUpTx(tx, request.TopUpId, delta, request.CreditedQuota); err != nil {
+		return 0, err
+	}
+	return delta, nil
 }
