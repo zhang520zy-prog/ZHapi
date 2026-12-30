@@ -45,3 +45,11 @@ service/openaicompat/chat_responses_live_local_test.go
 go.work
 go.work.sum
 design-previews/
+
+# Personal scratch/handoff files — never committed
+反馈/
+demo-*/
+HANDOFF*.md
+*-delivery-*.md
+dump.rdb
+*.jsonl
